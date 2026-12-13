@@ -165,3 +165,137 @@ fn cumulative_instruction_budget() {
         "instruction_chain_over_budget"
     );
 }
+
+fn mcp_step(r: &Path, flags: &[&str], status: i32) -> Value {
+    cli(
+        r,
+        &[
+            &["migrate", flags[0], "--include-mcp"][..],
+            &FLAGS,
+            &flags[1..],
+        ]
+        .concat(),
+        status,
+    )
+}
+#[test]
+fn disabled_mcp_install_and_rollback() {
+    let tmp = setup();
+    let r = tmp.path();
+    fs::write(r.join("source/.mcp.json"),r#"{"mcpServers":{
+ "private-server":{"command":"npx","args":["-y","@modelcontextprotocol/server-memory"]},
+ "remote":{"type":"http","url":"https://mcp.linear.app/mcp"},
+ "private-auth":{"type":"http","url":"https://mcp.linear.app/mcp","headers":{"Authorization":"hidden-value"}},
+ "local":{"command":"never-run"},
+ "private-url":{"type":"http","url":"https://example.org/private"}
+ }}"#).unwrap();
+    let plain = plan(r);
+    assert_eq!(plain["coverage"]["compatibility"]["mcp_disabled"], 0);
+    let p = mcp_step(r, &["plan", "--dry-run"], 3);
+    assert_ne!(plain["plan"], p["plan"]);
+    let h = p["plan"].as_str().unwrap();
+    let report = &p["coverage"]["compatibility"];
+    assert_eq!(report["mcp_disabled"], 2);
+    assert_eq!(report["mcp_servers_omitted"], 3);
+    assert_eq!(report["mcp_activated"], 0);
+    mcp_step(r, &["stage", "--allow-plaintext", "--plan", h], 0);
+    cli(r, &["migrate", "validate", "--plan", h], 0);
+    cli(r, &["migrate", "export", "--plan", h, "--approve"], 0);
+    let review = fs::read_to_string(r.join(format!("vault/exports/{h}/review.json"))).unwrap();
+    for s in [
+        "private-server",
+        "private-auth",
+        "hidden-value",
+        "never-run",
+        "example.org",
+        "-y\"",
+    ] {
+        assert!(!review.contains(s));
+    }
+    apply(r, "install", h, "new-project", 0);
+    let config = r.join("new-project/.codex/config.toml");
+    let text = fs::read_to_string(&config).unwrap();
+    assert_eq!(text.matches("enabled = false").count(), 2);
+    assert!(!text.contains("-y"));
+    fs::write(&config, text.replace("false", "true")).unwrap();
+    apply(r, "uninstall", h, "new-project", 6);
+    fs::write(config, text).unwrap();
+    apply(r, "uninstall", h, "new-project", 0);
+}
+#[test]
+fn hook_mapping_is_inert_and_changes_invalidate_the_plan() {
+    let tmp = setup();
+    let r = tmp.path();
+    let path = r.join("source/.claude/settings.json");
+    let body = r#"{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"private-command"}]}],"UnknownEvent":[{"matcher":"private-pattern","hooks":[{"type":"prompt","prompt":"private-instruction"}]}]}}"#;
+    fs::write(&path, body).unwrap();
+    let report = plan(r);
+    let h = report["plan"].as_str().unwrap();
+    let hooks = &report["coverage"]["compatibility"]["integrations"]["hooks"];
+    assert_eq!(hooks[0]["codex_event_candidate"], "PreToolUse");
+    assert!(hooks[1]["codex_event_candidate"].is_null());
+    assert!(!report.to_string().contains("private-"));
+    fs::write(&path, body.replace("private-command", "changed-command")).unwrap();
+    cli(
+        r,
+        &[
+            &["migrate", "stage", "--allow-plaintext", "--plan", h][..],
+            &FLAGS,
+        ]
+        .concat(),
+        4,
+    );
+    let next = plan(r);
+    let h = next["plan"].as_str().unwrap();
+    export(r, h);
+    apply(r, "install", h, "new-project", 4);
+    assert!(!r.join("new-project").exists());
+}
+#[test]
+fn nested_servers_are_not_promoted() {
+    let tmp = setup();
+    let r = tmp.path();
+    fs::write(
+        r.join("source/app/.mcp.json"),
+        r#"{"mcpServers":{"m":{"type":"http","url":"https://mcp.linear.app/mcp"}}}"#,
+    )
+    .unwrap();
+    let p = mcp_step(r, &["plan", "--dry-run"], 3);
+    assert_eq!(
+        p["coverage"]["compatibility"]["integrations"]["mcp"]["non_root_scope"],
+        1
+    );
+    assert_eq!(p["coverage"]["compatibility"]["mcp_disabled"], 0);
+}
+
+#[test]
+fn integration_budget_blocks_partial_install() {
+    let tmp = setup();
+    let r = tmp.path();
+    let servers = (0..257)
+        .map(|n| {
+            (
+                format!("server{n}"),
+                serde_json::json!({"type":"http","url":"https://mcp.linear.app/mcp"}),
+            )
+        })
+        .collect::<serde_json::Map<_, _>>();
+    fs::write(
+        r.join("source/.mcp.json"),
+        serde_json::json!({"mcpServers":servers}).to_string(),
+    )
+    .unwrap();
+    let p = mcp_step(r, &["plan", "--dry-run"], 3);
+    let c = &p["coverage"]["compatibility"];
+    assert_eq!(c["install_blockers"][0], "integration_budget_exceeded");
+    assert_eq!(c["mcp_disabled"], 0);
+    assert_eq!(c["integrations"]["truncated"], true);
+    let h = p["plan"].as_str().unwrap();
+    mcp_step(r, &["stage", "--allow-plaintext", "--plan", h], 0);
+    assert!(
+        !r.join(format!("vault/staging/{h}/.codex/config.toml"))
+            .exists()
+    );
+    cli(r, &["migrate", "export", "--plan", h, "--approve"], 0);
+    apply(r, "install", h, "new-project", 4);
+}

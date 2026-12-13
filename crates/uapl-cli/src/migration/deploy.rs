@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 
 #[derive(Default)]
 pub(super) struct Assessment {
+    pub(super) inventory: integrations::Inventory,
     hooks: usize,
     policies: usize,
     unreadable: usize,
@@ -12,13 +13,20 @@ pub(super) struct Assessment {
     configurations: usize,
 }
 impl Assessment {
-    pub(super) fn inspect(&mut self, path: &Path, kind: &str, size: u64) {
+    pub(super) fn inspect(
+        &mut self,
+        path: &Path,
+        relative: &str,
+        kind: &str,
+        size: u64,
+        include: bool,
+    ) {
         if kind == "hooks" {
             self.hooks += 1;
             return;
         }
         self.configurations += 1;
-        if size > 1024 * 1024 {
+        if !self.inventory.capacity() || size > 1024 * 1024 {
             self.unreadable += 1;
             return;
         }
@@ -30,6 +38,7 @@ impl Assessment {
             self.unreadable += 1;
             return;
         };
+        self.inventory.inspect(relative, &data, &v, include);
         if v.contains_key("hooks") {
             self.hooks += 1
         }
@@ -52,12 +61,16 @@ impl Assessment {
         }
     }
     pub(super) fn report(
-        &self,
+        &mut self,
         mapped: &[Value],
         omissions: &BTreeMap<String, usize>,
         errors: u64,
     ) -> Value {
+        let integrations = self.inventory.report();
         let mut blockers = vec![];
+        if integrations["truncated"] == true {
+            blockers.push("integration_budget_exceeded")
+        }
         if mapped.is_empty() {
             blockers.push("no_mapped_documents")
         }
@@ -103,8 +116,15 @@ impl Assessment {
                 break;
             }
         }
-        json!({"install_blockers":blockers,"configurations":self.configurations,"hook_sources":self.hooks,
-            "permission_sources":self.policies,"unreadable":self.unreadable,"mcp_servers_omitted":self.servers,
+        let generated = if integrations["truncated"] == true {
+            0
+        } else {
+            integrations["mcp"]["disabled_template"]
+                .as_u64()
+                .unwrap_or(0) as usize
+        };
+        json!({"integrations":integrations,"install_blockers":blockers,"configurations":self.configurations,"hook_sources":self.hooks,
+            "permission_sources":self.policies,"unreadable":self.unreadable,"mcp_servers_omitted":self.servers.saturating_sub(generated),"mcp_disabled":generated,
             "mcp_activated":0,"hooks_activated":0})
     }
 }

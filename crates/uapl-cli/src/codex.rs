@@ -141,6 +141,13 @@ pub fn files(v: &Value) -> Result<BTreeMap<String, String>> {
             );
         }
     }
+    if let Some(config) = v["disabled_mcp_config"].as_str() {
+        ensure!(
+            v["coverage"]["include_mcp"] == true && super::migration::valid_config(config),
+            "unexpected MCP configuration"
+        );
+        out.insert(".codex/config.toml".into(), config.to_owned());
+    }
     Ok(out)
 }
 pub fn materialize(root: &Path, v: &Value) -> Result<()> {
@@ -188,11 +195,16 @@ pub fn validate_tree(root: &Path, v: &Value, review: bool) -> Result<()> {
                 );
                 dirs.push(path);
             } else if rel != metadata_file {
+                let extension = if rel == ".codex/config.toml" {
+                    "toml"
+                } else {
+                    "md"
+                };
                 let text = expected
                     .remove(&rel)
                     .ok_or_else(|| anyhow::anyhow!("unexpected file"))?;
                 ensure!(
-                    m.len() == text.len() as u64 && *snapshot(&path, "md")? == text.as_bytes(),
+                    m.len() == text.len() as u64 && *snapshot(&path, extension)? == text.as_bytes(),
                     "staged document changed"
                 );
             }

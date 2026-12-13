@@ -1,8 +1,10 @@
 //! Portable review only. No harness profile, plugin or executable is installed.
 use super::{Blocked, open_vault};
 mod deploy;
+mod integrations;
 use anyhow::{Context, Result, ensure};
 use clap::{Args, Subcommand};
+pub(crate) use integrations::valid_config;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
@@ -38,6 +40,9 @@ pub struct Selection {
     /// Migrate project instructions without requiring a conversation
     #[arg(long,conflicts_with_all=["account","source_id","entry","conversation"])]
     instructions_only: bool,
+    /// Generate disabled Codex recipes for recognised root MCP definitions
+    #[arg(long)]
+    include_mcp: bool,
     #[arg(long)]
     source_id: Option<i64>,
     #[arg(long)]
@@ -157,6 +162,9 @@ fn build(s: &Selection) -> Result<(Vec<u8>, Value)> {
         };
         db.context(account, source, entry, conversation)?
     };
+    if s.include_mcp && s.target != "codex" {
+        return Err(Blocked("MCP templates require the Codex target".into()).into());
+    }
     let mut assessment = deploy::Assessment::default();
     let mut docs = vec![];
     let mut omissions = std::collections::BTreeMap::<String, usize>::new();
@@ -207,7 +215,7 @@ fn build(s: &Selection) -> Result<(Vec<u8>, Value)> {
         let path_key = name.replace('\\', "/");
         let key = path_key.to_ascii_lowercase();
         if s.target == "codex" && matches!(kind, "settings" | "mcp" | "hooks" | "configuration") {
-            assessment.inspect(path, kind, n);
+            assessment.inspect(path, &path_key, kind, n, s.include_mcp);
             omit(kind);
             return;
         }
@@ -264,9 +272,13 @@ fn build(s: &Selection) -> Result<(Vec<u8>, Value)> {
     } else {
         json!({"target":s.target,"native_version":null,"native_verified":false,"schema":1,"mode":"portable_review","reference":"https://github.com/microsoft/FreeHand"})
     };
+    let config = assessment.inventory.config();
+    if let Some(text) = &config {
+        mapped.push(json!({"target":".codex/config.toml","sha256":digest(text.as_bytes()),"bytes":text.len(),"status":"disabled"}));
+    }
     let assessment = assessment.report(&mapped, &omissions, counts.errors);
-    let report = json!({"destination_digest":binding,"compatibility":assessment,"mapped":mapped,"documents":docs.len(),"omitted":omissions,"enumeration_errors":counts.errors,"native_activation":false,"excerpts":context["messages"].as_array().map(Vec::len)});
-    let package = json!({"format":"uapl-review-v1","adapter_lock":lock,"trust":"untrusted historical data","context":context,"documents":docs,"coverage":report,
+    let report = json!({"include_mcp":s.include_mcp,"destination_digest":binding,"compatibility":assessment,"mapped":mapped,"documents":docs.len(),"omitted":omissions,"enumeration_errors":counts.errors,"native_activation":false,"excerpts":context["messages"].as_array().map(Vec::len)});
+    let package = json!({"format":"uapl-review-v1","disabled_mcp_config":config,"adapter_lock":lock,"trust":"untrusted historical data","context":context,"documents":docs,"coverage":report,
  "unsupported":["native session resume","permission enforcement","hooks","MCP activation","plugin execution","skill dependencies"]});
     Ok((serde_json::to_vec_pretty(&package)?, report))
 }

@@ -155,13 +155,39 @@ Check every instruction and skill. Stop if the report lists installation blocker
 & $exe migrate install --vault vault --plan $hash --destination $dest --approve
 ```
 
-Only mapped instruction files, compatible skill descriptions and an ownership receipt enter the new folder. Keep the receipt. Application source, settings, transcripts and review JSON stay out. MCP inspection reports counts only. Hooks, unreadable settings, unmapped permissions, review-only documents and excess instruction bytes block installation. Scanning cannot guarantee detection of every secret or policy.
+By default the new folder contains mapped instructions, compatible skill descriptions and an ownership receipt. Keep the receipt. Application source, settings, transcripts and review JSON stay out. MCP inspection reports counts and omission reasons. Hooks, unreadable settings, unmapped permissions, review-only documents and excess instruction bytes block installation. Scanning cannot guarantee detection of every secret or policy.
 
 To undo installation, run the following command before editing the new folder. Any added, missing or changed file stops the operation with exit 6. The command moves the unchanged tree to the vault under `backups/project-<plan>`. The separate rollback command moves the review package only.
 
 ```powershell
 & $exe migrate uninstall --vault vault --plan $hash --destination $dest --approve
 ```
+
+## Review MCP and hooks before Codex installation
+
+The default migration omits all MCP configuration. For an optional disabled configuration, add `--include-mcp` to the Codex selection before both planning and staging. Use the same selection for both commands. For example, after setting the installation selection above, run the following commands with your own authorised source.
+
+```powershell
+$selection += "--include-mcp"
+$plan = & $exe migrate plan @selection --dry-run --json | ConvertFrom-Json
+$plan.coverage.compatibility | ConvertTo-Json -Depth 8
+$hash = $plan.plan
+& $exe migrate stage @selection --plan $hash --allow-plaintext
+& $exe migrate validate --vault vault --plan $hash
+Get-Content "vault\staging\$hash\review.json"
+```
+
+Review the generated TOML before export. UAPL emits `.codex/config.toml` only for recognised entries in the project root `.mcp.json`. Each entry uses a generated alias such as `uapl_001` and `enabled = false`. No server is launched. The following inputs are supported.
+
+- HTTP requires exactly `type` set to `http` and a matching `url`. Accepted values are `https://api.githubcopilot.com/mcp/`, `https://mcp.linear.app/mcp`, `https://mcp.notion.com/mcp` and `https://developers.openai.com/mcp`.
+- Local stdio requires `npx` and one package under `@modelcontextprotocol/` named `server-memory`, `server-sequential-thinking` or `server-everything`. UAPL removes a leading `-y` or `--yes`. The package is not installed.
+- Nested configurations, custom commands, environment variables, headers, OAuth settings and additional options are omitted. No credentials or source aliases are included in generated TOML. Review and configure each integration separately before enabling it. Endpoint availability and server behaviour are unverified.
+
+The hook report groups event names, handler types and recognised matcher categories. A candidate means the event name exists in Codex. It does not guarantee equivalent execution or policy enforcement. Source commands, arbitrary matchers and prompts are not copied. Hook sources still block installation. Changes to valid source configuration invalidate the plan, including changes to values excluded from the output.
+
+Review is limited to 128 configuration files, 1 MiB per file and 256 combined MCP entries and hook handlers. A budget overflow blocks installation. The plan and staging folder are a snapshot. Generate a new plan after source changes.
+
+Format references include [Claude Code MCP](https://code.claude.com/docs/en/mcp), [Claude Code hooks](https://code.claude.com/docs/en/hooks), [Codex MCP](https://developers.openai.com/codex/mcp/) and [Codex hooks](https://developers.openai.com/codex/hooks/).
 
 ## Next steps
 
