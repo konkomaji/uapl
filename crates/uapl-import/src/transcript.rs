@@ -1,5 +1,7 @@
 //! Parse user-visible text only. Original records remain in the encrypted capture.
 use anyhow::Result;
+mod history;
+pub use history::History;
 use serde_json::Value;
 use uapl_ir::{Coverage, Message, Sink, sensitive};
 
@@ -27,6 +29,7 @@ fn text(v: &Value) -> Option<String> {
 struct Parser<'a, 'b> {
     coverage: Coverage,
     sink: &'a mut Sink<'b>,
+    history: Option<&'a mut History>,
 }
 impl Parser<'_, '_> {
     fn message(
@@ -37,6 +40,12 @@ impl Parser<'_, '_> {
         conversation: usize,
         sequence: usize,
     ) -> Result<()> {
+        if let Some(h) = &mut self.history {
+            if h.entry != entry || h.conversation != conversation {
+                return Ok(());
+            }
+            h.record(v, session, sequence)?;
+        }
         let local = conversation == 0;
         let inner = if local { &v["message"] } else { v };
         let role = if local {
@@ -70,6 +79,9 @@ impl Parser<'_, '_> {
         if sensitive(&body) {
             self.coverage.withheld += 1;
             return Ok(());
+        }
+        if let Some(h) = &mut self.history {
+            h.visible(role, &body);
         }
         (self.sink)(Message {
             entry,
@@ -137,7 +149,16 @@ impl Parser<'_, '_> {
     }
 }
 pub fn parse(kind: &str, raw: &[u8], sink: &mut Sink<'_>) -> Result<Coverage> {
+    parse_inner(kind, raw, sink, None)
+}
+fn parse_inner(
+    kind: &str,
+    raw: &[u8],
+    sink: &mut Sink<'_>,
+    history: Option<&mut History>,
+) -> Result<Coverage> {
     let mut p = Parser {
+        history,
         coverage: Coverage::default(),
         sink,
     };

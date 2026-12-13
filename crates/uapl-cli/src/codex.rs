@@ -123,6 +123,15 @@ pub fn mapping(doc: &Value) -> Option<String> {
     }
     None
 }
+pub fn handoff(context: &Value) -> Result<String> {
+    ensure!(
+        context["format"] == "uapl-context-v1"
+            && context["excerpts_only"] == false
+            && context["trust"] == "untrusted history",
+        "invalid handoff"
+    );
+    Ok(serde_json::to_string_pretty(context)?)
+}
 pub fn files(v: &Value) -> Result<BTreeMap<String, String>> {
     let mut out = BTreeMap::new();
     if v["adapter_lock"]["target"] != "codex" {
@@ -140,6 +149,9 @@ pub fn files(v: &Value) -> Result<BTreeMap<String, String>> {
                 "conflicting paths"
             );
         }
+    }
+    if v["coverage"]["include_handoff"] == true {
+        out.insert("UAPL_CONTEXT.json".into(), handoff(&v["context"])?);
     }
     if let Some(config) = v["disabled_mcp_config"].as_str() {
         ensure!(
@@ -195,7 +207,9 @@ pub fn validate_tree(root: &Path, v: &Value, review: bool) -> Result<()> {
                 );
                 dirs.push(path);
             } else if rel != metadata_file {
-                let extension = if rel == ".codex/config.toml" {
+                let extension = if rel == "UAPL_CONTEXT.json" {
+                    "json"
+                } else if rel == ".codex/config.toml" {
                     "toml"
                 } else {
                     "md"

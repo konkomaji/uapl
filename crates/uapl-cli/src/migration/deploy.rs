@@ -252,7 +252,7 @@ pub(super) fn run(ticket: Ticket, dest: PathBuf, undo: bool) -> Result<(Value, b
         journal(&vault, &id, "installed")?;
     }
     Ok((
-        json!({"phase":if undo{"uninstall"}else{"install"},"plan":id,"target":"codex","documents":codex::files(&v)?.len(),"executed":false,"transcript_copied":false}),
+        json!({"phase":if undo{"uninstall"}else{"install"},"plan":id,"target":"codex","documents":codex::files(&v)?.len(),"executed":false,"transcript_copied":!undo && v["coverage"]["include_handoff"]==true}),
         false,
     ))
 }

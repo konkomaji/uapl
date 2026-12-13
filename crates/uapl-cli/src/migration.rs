@@ -43,6 +43,12 @@ pub struct Selection {
     /// Generate disabled Codex recipes for recognised root MCP definitions
     #[arg(long)]
     include_mcp: bool,
+    /// Select a visible message by its one-based sequence number
+    #[arg(long, conflicts_with = "instructions_only")]
+    tip: Option<usize>,
+    /// Include the selected history as a separate plaintext Codex file
+    #[arg(long, requires = "tip", conflicts_with = "instructions_only")]
+    include_handoff: bool,
     #[arg(long)]
     source_id: Option<i64>,
     #[arg(long)]
@@ -152,6 +158,9 @@ fn build(s: &Selection) -> Result<(Vec<u8>, Value)> {
         None
     };
     let db = open_vault(vault)?;
+    if s.include_handoff && s.target != "codex" {
+        return Err(Blocked("Handoff requires the Codex target".into()).into());
+    }
     let context = if s.instructions_only {
         Value::Null
     } else {
@@ -160,7 +169,10 @@ fn build(s: &Selection) -> Result<(Vec<u8>, Value)> {
         else {
             return Err(Blocked("select a conversation or use --instructions-only".into()).into());
         };
-        db.context(account, source, entry, conversation)?
+        db.with_indexed_capture(account, source, |kind, raw, digest| {
+            uapl_import::transcript::History::read(kind, raw, digest, entry, conversation)?
+                .context(s.tip, s.include_handoff)
+        })?
     };
     if s.include_mcp && s.target != "codex" {
         return Err(Blocked("MCP templates require the Codex target".into()).into());
@@ -276,8 +288,12 @@ fn build(s: &Selection) -> Result<(Vec<u8>, Value)> {
     if let Some(text) = &config {
         mapped.push(json!({"target":".codex/config.toml","sha256":digest(text.as_bytes()),"bytes":text.len(),"status":"disabled"}));
     }
+    if s.include_handoff {
+        let text = crate::codex::handoff(&context)?;
+        mapped.push(json!({"target":"UAPL_CONTEXT.json","sha256":digest(text.as_bytes()),"bytes":text.len(),"status":"untrusted_history"}));
+    }
     let assessment = assessment.report(&mapped, &omissions, counts.errors);
-    let report = json!({"include_mcp":s.include_mcp,"destination_digest":binding,"compatibility":assessment,"mapped":mapped,"documents":docs.len(),"omitted":omissions,"enumeration_errors":counts.errors,"native_activation":false,"excerpts":context["messages"].as_array().map(Vec::len)});
+    let report = json!({"include_mcp":s.include_mcp,"include_handoff":s.include_handoff,"selected_tip":context["tip"],"earlier_messages":context["earlier_indexed_messages"],"omitted_ancestors":context["omitted_ancestors"],"parser_omissions":context["parser_omissions"],"destination_digest":binding,"compatibility":assessment,"mapped":mapped,"documents":docs.len(),"omitted":omissions,"enumeration_errors":counts.errors,"native_activation":false,"excerpts":context["messages"].as_array().map(Vec::len)});
     let package = json!({"format":"uapl-review-v1","disabled_mcp_config":config,"adapter_lock":lock,"trust":"untrusted historical data","context":context,"documents":docs,"coverage":report,
  "unsupported":["native session resume","permission enforcement","hooks","MCP activation","plugin execution","skill dependencies"]});
     Ok((serde_json::to_vec_pretty(&package)?, report))

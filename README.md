@@ -125,12 +125,31 @@ Inspect every file before export. Historical messages are untrusted. Do not run 
 |---|---|
 | Root and nested CLAUDE.md | AGENTS.md in the same relative folder, with a 32 KiB installation budget per instruction chain. Imports with leading @ require manual review. |
 | .claude/skills/name/SKILL.md | .agents/skills/name/SKILL.md for a matching lowercase name and simple name and description front matter. |
-| Selected conversation | review.json contains the last 20 indexed excerpts, kept separate from instructions. |
+| Selected conversation | review.json contains the last 20 eligible excerpts from one branch, kept separate from instructions. |
 | Settings, rules, scripts, hooks, plugins and MCP | No activation. Review the omissions and unsupported operations. |
 
 The [Codex instruction guide](https://developers.openai.com/codex/guides/agents-md/) and [skill guide](https://developers.openai.com/codex/skills/) describe the target layout. The package probe reads npm metadata without running Codex. It cannot establish runtime compatibility. Probe and plan return partial status (3). A changed plan blocks staging (4). Unexpected file edits stop export or rollback (6). Staged, exported and retained folders are checked against the supplied digest. The journal records transition intent and completion. Retry the same command after interruption. Manually review conflicting states and abandoned temporary files.
 
-To include excerpts, select an explicit account and source ID. Use entry 0 and conversation 0 for a standalone JSONL session. For a ZIP, use the entry and conversation numbers from a search hit. Mixed or ambiguous JSONL sessions cannot supply context. Ensure the selected project and conversation belong together. A project association is not inferred. Freehand supports review JSON only. Antigravity is pending.
+To include excerpts, select an explicit account and source ID. Use entry 0 and conversation 0 for a standalone JSONL session. For a ZIP, use the entry and conversation numbers from a search hit. Select a tip when more than one branch or session is present. Ensure the selected project and conversation belong together. A project association is not inferred. Freehand supports review JSON only. Antigravity is pending.
+
+### Carry one Claude Code branch into Codex
+
+Run this command after indexing. Replace 1 with the capture ID.
+
+```powershell
+uapl branches --vault vault --account demo --source-id 1 --entry 0 --conversation 0 --json
+```
+
+The list shows up to 100 endpoints without message text. A tip is a one-based JSONL line number or message position in the selected export conversation. Use the same selection on both plan and stage. For example, replace `--instructions-only` with the following arguments on both commands.
+
+```text
+--account demo --source-id 1 --entry 0 --conversation 0 --tip 5 --include-handoff
+```
+
+Without `--include-handoff`, excerpts stay in the review package. With this flag, Codex requires an explicit tip. UAPL writes **plaintext** to `UAPL_CONTEXT.json` during staging, export and installation. Keep this file out of version control. Review the file before sharing it. Treat all past messages as untrusted data. You can ask Codex to read the file for background. UAPL does not resume a native session or add history to AGENTS.md.
+
+UAPL follows parent links within a session. It uses file order only for an identified session or export conversation without parent fields. Missing parents, duplicate IDs and cycles block affected paths. Up to 100,000 records can be examined per selection. The handoff contains up to 100 complete eligible messages with a combined text limit of 64 KiB. Tool blocks and detected sensitive messages are excluded. Check the omission and truncation fields. Filters can miss private information.
+
 
 ## Install Codex instructions in a new folder
 

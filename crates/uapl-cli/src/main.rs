@@ -28,6 +28,19 @@ enum Command {
         #[command(subcommand)]
         action: migration::Action,
     },
+    /// List conversation endpoints without displaying message text
+    Branches {
+        #[arg(long)]
+        vault: PathBuf,
+        #[arg(long)]
+        account: String,
+        #[arg(long)]
+        source_id: i64,
+        #[arg(long, default_value_t = 0)]
+        entry: usize,
+        #[arg(long, default_value_t = 0)]
+        conversation: usize,
+    },
     /// Report raw and derived coverage for one alias
     Audit {
         #[arg(long)]
@@ -201,6 +214,18 @@ fn run(command: Command) -> Result<(serde_json::Value, bool)> {
             true,
         )),
         Command::Migrate { action } => migration::run(action),
+        Command::Branches {
+            vault,
+            account,
+            source_id,
+            entry,
+            conversation,
+        } => open_vault(vault)?.with_indexed_capture(&account, source_id, |kind, raw, digest| {
+            Ok(
+                uapl_import::transcript::History::read(kind, raw, digest, entry, conversation)?
+                    .branches(),
+            )
+        }),
         Command::Audit { vault, account } => open_vault(vault)?.audit(&account),
         Command::Index {
             vault,

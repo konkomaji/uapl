@@ -190,47 +190,25 @@ impl Vault {
         ))
     }
 
-    /// Return a bounded selection from one conversation, never an account-wide transcript.
-    pub fn context(
+    /// Verify the original before parsing branch links, including omitted records.
+    /// The caller must supply a parser that releases only approved derived fields.
+    pub fn with_indexed_capture<T>(
         &self,
         account: &str,
         source: i64,
-        entry: usize,
-        conversation: usize,
-    ) -> Result<Value> {
-        let digest:String=self.db.query_row("SELECT digest FROM captures JOIN source_instances ON source=id JOIN transcript_index USING(source) WHERE account=?1 AND source=?2",params![account,source],|r|r.get(0))?;
-        self.replay(source, &mut std::io::sink())?;
-        if conversation == 0 {
-            let (sessions,unidentified,count):(usize,usize,usize)=self.db.query_row(
-              "SELECT count(DISTINCT session),count(*)-count(session),count(*) FROM messages WHERE source=?1 AND entry=?2 AND conversation=0",
-              params![source,entry],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
-            ensure!(
-                sessions <= 1 && (unidentified == 0 || count == 1),
-                "mixed or ambiguous sessions require a narrower selection"
-            );
-        }
-        let mut q=self.db.prepare("SELECT seq,role,preview FROM messages WHERE source=?1 AND entry=?2 AND conversation=?3 ORDER BY seq DESC LIMIT 21")?;
-        let mut rows = q.query(params![source, entry, conversation])?;
-        let mut selected = vec![];
-        let mut earlier = false;
-        while let Some(row) = rows.next()? {
-            if selected.len() == 20 {
-                earlier = true;
-                break;
-            }
-            let seq: usize = row.get(0)?;
-            let blob: Vec<u8> = row.get(2)?;
-            let body = self.preview(&blob, source, entry, conversation, seq)?;
-            selected.push(json!({"sequence":seq,"role":row.get::<_,String>(1)?,"excerpt":body}));
-        }
+        read: impl FnOnce(&str, &[u8], &str) -> Result<T>,
+    ) -> Result<T> {
+        let (kind,digest,version):(String,String,i64)=self.db.query_row(
+          "SELECT c.kind,c.digest,t.version FROM captures c JOIN source_instances s ON s.id=c.source
+           JOIN transcript_index t ON t.source=c.source WHERE s.account=?1 AND c.source=?2",
+          params![account,source],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
         ensure!(
-            !selected.is_empty(),
-            "no indexed messages for this selection"
+            version == VERSION,
+            "reindex this capture before creating context"
         );
-        selected.reverse();
-        Ok(
-            json!({"source_sha256":digest,"entry":entry,"conversation":conversation,"earlier_indexed_messages":earlier,"excerpts_only":true,"messages":selected}),
-        )
+        let mut raw = Zeroizing::new(Vec::new());
+        self.replay(source, &mut *raw)?;
+        read(&kind, &raw, &digest)
     }
     fn preview(
         &self,
