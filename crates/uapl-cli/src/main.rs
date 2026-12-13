@@ -20,7 +20,7 @@ struct Cli {
 enum Command {
     /// Describe target support without launching an installed harness
     Probe {
-        #[arg(long,value_parser=["codex","freehand"])]
+        #[arg(long,value_parser=["codex","freehand","antigravity"])]
         target: String,
     },
     /// Prepare and verify a portable review package
@@ -206,7 +206,9 @@ fn open_vault(path: PathBuf) -> Result<Vault> {
 fn run(command: Command) -> Result<(serde_json::Value, bool)> {
     match command {
         Command::Probe { target } => Ok((
-            if target == "codex" {
+            if target == "antigravity" {
+                codex::antigravity_probe()
+            } else if target == "codex" {
                 codex::probe()
             } else {
                 migration::probe()

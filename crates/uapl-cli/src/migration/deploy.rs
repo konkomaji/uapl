@@ -1,4 +1,4 @@
-//! Only create a new Codex project. Never merge into an existing tree.
+//! Only create a new isolated project. Never merge into an existing tree.
 use super::*;
 use crate::codex;
 use std::collections::BTreeMap;
@@ -198,7 +198,7 @@ fn reviewed(ticket: Ticket, dest: PathBuf, allow_archived: bool) -> Result<Insta
     let data = snapshot(&package.join(FILE), "json")?;
     ensure!(digest(&data) == id, "changed export");
     let v: Value = serde_json::from_slice(&data)?;
-    if v["adapter_lock"]["target"] != "codex"
+    if !codex::project_target(v["adapter_lock"]["target"].as_str().unwrap_or(""))
         || v["coverage"]["destination_digest"] != binding
         || v["coverage"]["compatibility"]["install_blockers"] != json!([])
     {
@@ -296,8 +296,14 @@ pub(super) fn inspect(ticket: Ticket, dest: PathBuf) -> Result<(Value, bool)> {
     } else {
         None
     };
+    // Only fixed arguments may enter the launch suggestion.
+    let launch=prompt.map(|text|if v["adapter_lock"]["target"]=="antigravity"{
+        json!({"program":"agy","args":["--sandbox","--mode","plan","--prompt-interactive",text]})
+    }else{
+        json!({"program":"codex","args":["--sandbox","read-only","--ask-for-approval","never",text]})
+    });
     Ok((
-        json!({"phase":"check-install","plan":id,"target":"codex","matched":matched,"files":files,
+        json!({"phase":"check-install","launch":launch,"plan":id,"target":v["adapter_lock"]["target"],"matched":matched,"files":files,
         "exact_tree":exact,"installation_recorded":recorded,"package_archived":archived,
         "suggested_prompt":prompt,"executed":false}),
         !clean,
@@ -359,7 +365,7 @@ pub(super) fn run(ticket: Ticket, dest: PathBuf, undo: bool) -> Result<(Value, b
         journal(&vault, &id, "installed")?;
     }
     Ok((
-        json!({"phase":if undo{"uninstall"}else{"install"},"plan":id,"target":"codex","documents":codex::files(&v)?.len(),"executed":false,"transcript_copied":!undo && v["coverage"]["include_handoff"]==true}),
+        json!({"phase":if undo{"uninstall"}else{"install"},"plan":id,"target":v["adapter_lock"]["target"],"documents":codex::files(&v)?.len(),"executed":false,"transcript_copied":!undo && v["coverage"]["include_handoff"]==true}),
         false,
     ))
 }

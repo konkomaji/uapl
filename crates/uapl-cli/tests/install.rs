@@ -357,3 +357,46 @@ fn inspection_handles_missing_and_unmanaged_files_without_repair() {
         "private material"
     );
 }
+
+#[test]
+fn antigravity_scopes_skills_and_undo() {
+    let tmp = setup();
+    let r = tmp.path();
+    let mut flags = FLAGS;
+    flags[4] = "antigravity";
+    let plan = &["migrate", "plan", "--dry-run"][..];
+    cli(r, &[plan, &flags, &["--include-mcp"]].concat(), 4);
+    let p = cli(r, &[plan, &flags].concat(), 3);
+    let h = p["plan"].as_str().unwrap();
+    cli(
+        r,
+        &[
+            &["migrate", "stage", "--allow-plaintext", "--plan", h][..],
+            &FLAGS,
+        ]
+        .concat(),
+        4,
+    );
+    cli(
+        r,
+        &[
+            &["migrate", "stage", "--allow-plaintext", "--plan", h][..],
+            &flags,
+        ]
+        .concat(),
+        0,
+    );
+    cli(r, &["migrate", "validate", "--plan", h], 0);
+    cli(r, &["migrate", "export", "--plan", h, "--approve"], 0);
+    apply(r, "install", h, "new-project", 0);
+    assert_eq!(
+        fs::read_to_string(r.join("new-project/app/api/AGENTS.md")).unwrap(),
+        "Scoped guidance"
+    );
+    assert!(
+        r.join("new-project/.agents/skills/example/SKILL.md")
+            .is_file()
+    );
+    apply(r, "uninstall", h, "new-project", 0);
+    assert!(!r.join("new-project").exists());
+}

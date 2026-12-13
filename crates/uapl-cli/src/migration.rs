@@ -34,7 +34,7 @@ pub struct Selection {
     project: PathBuf,
     #[arg(long)]
     account: Option<String>,
-    /// Bind this plan to a new, separate Codex folder
+    /// Bind this plan to a new, separate project folder
     #[arg(long)]
     destination: Option<PathBuf>,
     /// Migrate project instructions without requiring a conversation
@@ -46,7 +46,7 @@ pub struct Selection {
     /// Select a visible message by its one-based sequence number
     #[arg(long, conflicts_with = "instructions_only")]
     tip: Option<usize>,
-    /// Include the selected history as a separate plaintext Codex file
+    /// Include the selected history as a separate plaintext context file
     #[arg(long, requires = "tip", conflicts_with = "instructions_only")]
     include_handoff: bool,
     #[arg(long)]
@@ -55,7 +55,7 @@ pub struct Selection {
     entry: Option<usize>,
     #[arg(long)]
     conversation: Option<usize>,
-    #[arg(long,value_parser=["codex","freehand"])]
+    #[arg(long,value_parser=["codex","freehand","antigravity"])]
     target: String,
 }
 #[derive(Args)]
@@ -92,7 +92,7 @@ pub enum Action {
         #[arg(long,required=true,action=clap::ArgAction::SetTrue)]
         approve: bool,
     },
-    /// Create a new Codex directory from a verified export
+    /// Create a new project directory from a verified export
     Install {
         #[command(flatten)]
         ticket: Ticket,
@@ -101,7 +101,7 @@ pub enum Action {
         #[arg(long,required=true,action=clap::ArgAction::SetTrue)]
         approve: bool,
     },
-    /// Compare the installed Codex files with the reviewed export
+    /// Compare the installed project files with the reviewed export
     CheckInstall {
         #[command(flatten)]
         ticket: Ticket,
@@ -151,11 +151,9 @@ fn build(s: &Selection) -> Result<(Vec<u8>, Value)> {
         !a.starts_with(&b) && !b.starts_with(&a),
         "use separate project and vault directories"
     );
+    let isolated = crate::codex::project_target(&s.target);
     let binding = if let Some(dest) = &s.destination {
-        ensure!(
-            s.target == "codex",
-            "only Codex supports project installation"
-        );
+        ensure!(isolated, "choose Codex or Antigravity for installation");
         let (dest, binding) = deploy::destination(&vault, dest)?;
         if deploy::present(&dest)? || lower(dest.parent().unwrap())?.starts_with(&a) {
             return Err(Blocked("choose a new directory outside the source project".into()).into());
@@ -165,8 +163,8 @@ fn build(s: &Selection) -> Result<(Vec<u8>, Value)> {
         None
     };
     let db = open_vault(vault)?;
-    if s.include_handoff && s.target != "codex" {
-        return Err(Blocked("Handoff requires the Codex target".into()).into());
+    if s.include_handoff && !isolated {
+        return Err(Blocked("Handoff requires Codex or Antigravity".into()).into());
     }
     let context = if s.instructions_only {
         Value::Null
@@ -233,13 +231,12 @@ fn build(s: &Selection) -> Result<(Vec<u8>, Value)> {
         };
         let path_key = name.replace('\\', "/");
         let key = path_key.to_ascii_lowercase();
-        if s.target == "codex" && matches!(kind, "settings" | "mcp" | "hooks" | "configuration") {
+        if isolated && matches!(kind, "settings" | "mcp" | "hooks" | "configuration") {
             assessment.inspect(path, &path_key, kind, n, s.include_mcp);
             omit(kind);
             return;
         }
-        let category = if key == "claude.md" || (s.target == "codex" && key.ends_with("/claude.md"))
-        {
+        let category = if key == "claude.md" || (isolated && key.ends_with("/claude.md")) {
             "instructions"
         } else if key.starts_with(".claude/skills/") && key.ends_with("/skill.md") {
             "skill_description"
@@ -275,7 +272,7 @@ fn build(s: &Selection) -> Result<(Vec<u8>, Value)> {
     let counts = uapl_discovery::discover(&project, false, &mut add);
     docs.sort_by(|a, b| a["relative"].as_str().cmp(&b["relative"].as_str()));
     let mut mapped = vec![];
-    if s.target == "codex" {
+    if isolated {
         for doc in &mut docs {
             if let Some(rel) = crate::codex::mapping(doc) {
                 doc["target"] = json!(rel);
@@ -286,7 +283,9 @@ fn build(s: &Selection) -> Result<(Vec<u8>, Value)> {
             }
         }
     }
-    let lock = if s.target == "codex" {
+    let lock = if s.target == "antigravity" {
+        crate::codex::antigravity_probe()
+    } else if s.target == "codex" {
         crate::codex::probe()
     } else {
         json!({"target":s.target,"native_version":null,"native_verified":false,"schema":1,"mode":"portable_review","reference":"https://github.com/microsoft/FreeHand"})
@@ -402,7 +401,7 @@ pub fn run(action: Action) -> Result<(Value, bool)> {
         Action::Plan { input, .. } => {
             let (data, coverage) = build(&input)?;
             Ok((
-                json!({"phase":"plan","plan":digest(&data),"mode":if input.target=="codex"{"isolated_project"}else{"portable_review"},"coverage":coverage,"bytes":data.len(),"live_writes":false}),
+                json!({"phase":"plan","target":input.target,"plan":digest(&data),"mode":if crate::codex::project_target(&input.target){"isolated_project"}else{"portable_review"},"coverage":coverage,"bytes":data.len(),"live_writes":false}),
                 true,
             ))
         }

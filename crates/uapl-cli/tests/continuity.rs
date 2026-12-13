@@ -12,6 +12,13 @@ fn cli(root: &Path, args: &[&str], code: i32) -> Value {
 }
 #[test]
 fn selected_history_is_separate_and_tamper_checked() {
+    roundtrip("codex", "codex");
+}
+#[test]
+fn antigravity_history_and_install() {
+    roundtrip("antigravity", "agy");
+}
+fn roundtrip(target: &str, program: &str) {
     let tmp = tempfile::tempdir().unwrap();
     let r = tmp.path();
     fs::create_dir(r.join("p")).unwrap();
@@ -55,7 +62,7 @@ fn selected_history_is_separate_and_tamper_checked() {
         "--destination",
         "dest",
         "--target",
-        "codex",
+        target,
         "--account",
         "a",
         "--source-id",
@@ -121,6 +128,10 @@ fn selected_history_is_separate_and_tamper_checked() {
     ];
     let clean = cli(r, &check, 0);
     assert_eq!(clean["exact_tree"], true);
+    assert_eq!(clean["target"], target);
+    assert_eq!(clean["launch"]["program"], program);
+    assert_eq!(clean["executed"], false);
+    assert!(!r.join("dest/.codex/config.toml").exists());
     assert!(
         clean["suggested_prompt"]
             .as_str()
@@ -131,6 +142,7 @@ fn selected_history_is_separate_and_tamper_checked() {
     fs::write(&path, data.replace("Chosen", "Edited")).unwrap();
     let changed = cli(r, &check, 3);
     assert!(changed["suggested_prompt"].is_null());
+    assert!(changed["launch"].is_null());
     assert_eq!(changed["files"][1]["result"], "changed");
     assert!(!changed.to_string().contains("Edited"));
     fs::write(&path, "edited").unwrap();

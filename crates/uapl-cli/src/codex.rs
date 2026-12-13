@@ -1,9 +1,25 @@
-//! Conservative Codex project mapping. Never activate a profile or run source scripts.
+//! Shared Codex and Antigravity project mapping. Never activate a profile or run source scripts.
 use anyhow::{Result, ensure};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, fs, path::Path};
 use uapl_discovery::checked_root;
 use uapl_import::snapshot;
+pub fn project_target(target: &str) -> bool {
+    matches!(target, "codex" | "antigravity")
+}
+pub fn antigravity_probe() -> Value {
+    let candidate = std::env::var_os("PATH").is_some_and(|paths| {
+        std::env::split_paths(&paths).any(|dir| {
+            dir.is_absolute()
+                && checked_root(&dir).is_ok()
+                && fs::symlink_metadata(dir.join("agy.exe"))
+                    .is_ok_and(|m| m.is_file() && !uapl_discovery::blocked(&m))
+        })
+    });
+    json!({"phase":"probe","target":"antigravity","path_candidate":candidate,"native_verified":false,"executed":false,
+    "instructions":"AGENTS.md","skills":".agents/skills/<name>/SKILL.md","mode":"isolated_project","schema":1,
+    "reference":"https://antigravity.google/docs/rules/"})
+}
 pub fn probe() -> Value {
     let dirs = std::env::var_os("PATH")
         .map(|p| std::env::split_paths(&p).collect::<Vec<_>>())
@@ -134,7 +150,7 @@ pub fn handoff(context: &Value) -> Result<String> {
 }
 pub fn files(v: &Value) -> Result<BTreeMap<String, String>> {
     let mut out = BTreeMap::new();
-    if v["adapter_lock"]["target"] != "codex" {
+    if !project_target(v["adapter_lock"]["target"].as_str().unwrap_or("")) {
         return Ok(out);
     }
     for doc in v["documents"]
@@ -155,7 +171,9 @@ pub fn files(v: &Value) -> Result<BTreeMap<String, String>> {
     }
     if let Some(config) = v["disabled_mcp_config"].as_str() {
         ensure!(
-            v["coverage"]["include_mcp"] == true && super::migration::valid_config(config),
+            v["adapter_lock"]["target"] == "codex"
+                && v["coverage"]["include_mcp"] == true
+                && super::migration::valid_config(config),
             "unexpected MCP configuration"
         );
         out.insert(".codex/config.toml".into(), config.to_owned());
