@@ -8,7 +8,7 @@ publish=false
 serde.workspace=true
 serde_json.workspace=true
 
-windows-sys = {version="0.61", features=["Win32_Storage_FileSystem"]}
+windows-sys = {version="0.101", features=["Win32_Storage_FileSystem"]}
 
 [dev-dependencies]
 tempfile.workspace=true

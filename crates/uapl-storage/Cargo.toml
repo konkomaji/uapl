@@ -15,7 +15,7 @@ rand="0.8"
 zeroize="1"
 serde_json.workspace=true
 
-windows-sys={version="0.61",features=["Win32_Security_Cryptography"]}
+windows-sys={version="0.101",features=["Win32_Security_Cryptography"]}
 sha2="0.10"
 
 uapl-ir={path="../uapl-ir"}
