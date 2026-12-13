@@ -299,3 +299,61 @@ fn integration_budget_blocks_partial_install() {
     cli(r, &["migrate", "export", "--plan", h, "--approve"], 0);
     apply(r, "install", h, "new-project", 4);
 }
+
+#[test]
+fn inspection_handles_missing_and_unmanaged_files_without_repair() {
+    let tmp = setup();
+    let r = tmp.path();
+    let p = plan(r);
+    let h = p["plan"].as_str().unwrap();
+    export(r, h);
+    let check = [
+        "migrate",
+        "check-install",
+        "--plan",
+        h,
+        "--destination",
+        "new-project",
+    ];
+    cli(r, &check, 6);
+    assert!(!r.join("new-project").exists());
+    apply(r, "install", h, "new-project", 0);
+    let clean = cli(r, &check, 0);
+    assert_eq!(clean["matched"], 3);
+    assert!(clean["suggested_prompt"].is_null());
+    cli(
+        r,
+        &[
+            "migrate",
+            "check-install",
+            "--plan",
+            h,
+            "--destination",
+            "other",
+        ],
+        4,
+    );
+    let dest = r.join("new-project");
+    fs::write(dest.join("local.txt"), "private material").unwrap();
+    let extra = cli(r, &check, 3);
+    assert_eq!(extra["matched"], 3);
+    assert_eq!(extra["exact_tree"], false);
+    assert!(!extra.to_string().contains("local.txt"));
+    fs::remove_file(dest.join("AGENTS.md")).unwrap();
+    let missing = cli(r, &check, 3);
+    assert_eq!(missing["matched"], 2);
+    assert!(
+        missing["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["result"] == "missing")
+    );
+    assert!(!dest.join("AGENTS.md").exists());
+    fs::write(dest.join(".uapl-receipt"), "edited").unwrap();
+    cli(r, &check, 6);
+    assert_eq!(
+        fs::read_to_string(dest.join("local.txt")).unwrap(),
+        "private material"
+    );
+}

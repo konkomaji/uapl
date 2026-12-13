@@ -111,6 +111,28 @@ fn selected_history_is_separate_and_tamper_checked() {
         fs::read_to_string(r.join("dest/AGENTS.md")).unwrap(),
         "Keep this guidance"
     );
+    let check = [
+        "migrate",
+        "check-install",
+        "--plan",
+        h,
+        "--destination",
+        "dest",
+    ];
+    let clean = cli(r, &check, 0);
+    assert_eq!(clean["exact_tree"], true);
+    assert!(
+        clean["suggested_prompt"]
+            .as_str()
+            .unwrap()
+            .contains("UAPL_CONTEXT.json")
+    );
+    assert!(!clean.to_string().contains("Chosen"));
+    fs::write(&path, data.replace("Chosen", "Edited")).unwrap();
+    let changed = cli(r, &check, 3);
+    assert!(changed["suggested_prompt"].is_null());
+    assert_eq!(changed["files"][1]["result"], "changed");
+    assert!(!changed.to_string().contains("Edited"));
     fs::write(&path, "edited").unwrap();
     cli(
         r,

@@ -101,6 +101,13 @@ pub enum Action {
         #[arg(long,required=true,action=clap::ArgAction::SetTrue)]
         approve: bool,
     },
+    /// Compare the installed Codex files with the reviewed export
+    CheckInstall {
+        #[command(flatten)]
+        ticket: Ticket,
+        #[arg(long)]
+        destination: PathBuf,
+    },
     /// Move the unchanged installed directory to the vault backups
     Uninstall {
         #[command(flatten)]
@@ -378,6 +385,10 @@ fn journal(vault: &Path, id: &str, step: &str) -> Result<()> {
 }
 pub fn run(action: Action) -> Result<(Value, bool)> {
     match action {
+        Action::CheckInstall {
+            ticket,
+            destination,
+        } => deploy::inspect(ticket, destination),
         Action::Install {
             ticket,
             destination,

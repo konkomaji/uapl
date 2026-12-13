@@ -176,6 +176,22 @@ Check every instruction and skill. Stop if the report lists installation blocker
 
 By default the new folder contains mapped instructions, compatible skill descriptions and an ownership receipt. Keep the receipt. Application source, settings, transcripts and review JSON stay out. MCP inspection reports counts and omission reasons. Hooks, unreadable settings, unmapped permissions, review-only documents and excess instruction bytes block installation. Scanning cannot guarantee detection of every secret or policy.
 
+### Check the installed project
+
+Run this before you start work in Codex or when you suspect a file has changed.
+
+```powershell
+& $exe migrate check-install --vault vault --plan $hash --destination $dest --json
+```
+
+The command checks the receipt and compares each managed file with the reviewed package. It does not repair files, start Codex or print message text. A clean installation with an opt-in handoff includes a suggested prompt for a new Codex conversation. Review the context before using the prompt.
+
+- Exit 0 means the installed tree matches the exported package and the installation is recorded.
+- Exit 3 means the check is incomplete or the state has changed. Inspect the file results and journal flags. An extra file can make `exact_tree` false even when all managed files match.
+- Exit 4 indicates an incompatible plan or destination. Exit 6 indicates a conflict such as a missing or changed receipt.
+
+### Undo installation
+
 To undo installation, run the following command before editing the new folder. Any added, missing or changed file stops the operation with exit 6. The command moves the unchanged tree to the vault under `backups/project-<plan>`. The separate rollback command moves the review package only.
 
 ```powershell
