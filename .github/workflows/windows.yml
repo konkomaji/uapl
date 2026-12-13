@@ -18,7 +18,7 @@ jobs:
           ./scripts/demo.ps1 -Target antigravity
       - name: Build the Windows executable
         run: cargo build --locked --release --bin uapl
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: uapl-windows-x64
           path: target/release/uapl.exe
