@@ -1,5 +1,6 @@
 //! Portable review only. No harness profile, plugin or executable is installed.
 use super::{Blocked, open_vault};
+mod deploy;
 use anyhow::{Context, Result, ensure};
 use clap::{Args, Subcommand};
 use serde_json::{Value, json};
@@ -30,13 +31,19 @@ pub struct Selection {
     #[arg(long)]
     project: PathBuf,
     #[arg(long)]
-    account: String,
+    account: Option<String>,
+    /// Bind this plan to a new, separate Codex folder
     #[arg(long)]
-    source_id: i64,
+    destination: Option<PathBuf>,
+    /// Migrate project instructions without requiring a conversation
+    #[arg(long,conflicts_with_all=["account","source_id","entry","conversation"])]
+    instructions_only: bool,
     #[arg(long)]
-    entry: usize,
+    source_id: Option<i64>,
     #[arg(long)]
-    conversation: usize,
+    entry: Option<usize>,
+    #[arg(long)]
+    conversation: Option<usize>,
     #[arg(long,value_parser=["codex","freehand"])]
     target: String,
 }
@@ -74,6 +81,24 @@ pub enum Action {
         #[arg(long,required=true,action=clap::ArgAction::SetTrue)]
         approve: bool,
     },
+    /// Create a new Codex directory from a verified export
+    Install {
+        #[command(flatten)]
+        ticket: Ticket,
+        #[arg(long)]
+        destination: PathBuf,
+        #[arg(long,required=true,action=clap::ArgAction::SetTrue)]
+        approve: bool,
+    },
+    /// Move the unchanged installed directory to the vault backups
+    Uninstall {
+        #[command(flatten)]
+        ticket: Ticket,
+        #[arg(long)]
+        destination: PathBuf,
+        #[arg(long,required=true,action=clap::ArgAction::SetTrue)]
+        approve: bool,
+    },
     /// Retain a staged or exported package under backups
     Rollback(Ticket),
 }
@@ -108,7 +133,31 @@ fn build(s: &Selection) -> Result<(Vec<u8>, Value)> {
         !a.starts_with(&b) && !b.starts_with(&a),
         "use separate project and vault directories"
     );
-    let context = open_vault(vault)?.context(&s.account, s.source_id, s.entry, s.conversation)?;
+    let binding = if let Some(dest) = &s.destination {
+        ensure!(
+            s.target == "codex",
+            "only Codex supports project installation"
+        );
+        let (dest, binding) = deploy::destination(&vault, dest)?;
+        if deploy::present(&dest)? || lower(dest.parent().unwrap())?.starts_with(&a) {
+            return Err(Blocked("choose a new directory outside the source project".into()).into());
+        }
+        Some(binding)
+    } else {
+        None
+    };
+    let db = open_vault(vault)?;
+    let context = if s.instructions_only {
+        Value::Null
+    } else {
+        let (Some(account), Some(source), Some(entry), Some(conversation)) =
+            (&s.account, s.source_id, s.entry, s.conversation)
+        else {
+            return Err(Blocked("select a conversation or use --instructions-only".into()).into());
+        };
+        db.context(account, source, entry, conversation)?
+    };
+    let mut assessment = deploy::Assessment::default();
     let mut docs = vec![];
     let mut omissions = std::collections::BTreeMap::<String, usize>::new();
     let mut bytes = 0;
@@ -123,7 +172,24 @@ fn build(s: &Selection) -> Result<(Vec<u8>, Value)> {
                 | "traversal_limit"
                 | "root_unavailable_or_blocked"
         ) {
-            omit(kind);
+            if kind == "excluded"
+                && path.file_name().is_some_and(|n| {
+                    [
+                        ".claude",
+                        ".mcp.json",
+                        ".claude.json",
+                        "settings.json",
+                        "settings.local.json",
+                        "hooks",
+                    ]
+                    .iter()
+                    .any(|key| n.eq_ignore_ascii_case(key))
+                })
+            {
+                omit("unavailable");
+            } else {
+                omit(kind);
+            }
             return;
         }
         let Ok(meta) = fs::symlink_metadata(path) else {
@@ -140,7 +206,13 @@ fn build(s: &Selection) -> Result<(Vec<u8>, Value)> {
         };
         let path_key = name.replace('\\', "/");
         let key = path_key.to_ascii_lowercase();
-        let category = if key == "claude.md" {
+        if s.target == "codex" && matches!(kind, "settings" | "mcp" | "hooks" | "configuration") {
+            assessment.inspect(path, kind, n);
+            omit(kind);
+            return;
+        }
+        let category = if key == "claude.md" || (s.target == "codex" && key.ends_with("/claude.md"))
+        {
             "instructions"
         } else if key.starts_with(".claude/skills/") && key.ends_with("/skill.md") {
             "skill_description"
@@ -181,7 +253,9 @@ fn build(s: &Selection) -> Result<(Vec<u8>, Value)> {
             if let Some(rel) = crate::codex::mapping(doc) {
                 doc["target"] = json!(rel);
                 doc["status"] = json!("isolated_copy");
-                mapped.push(json!({"target":rel,"sha256":doc["sha256"]}));
+                mapped.push(json!({"target":rel,"sha256":doc["sha256"],"bytes":doc["body"].as_str().unwrap().len()}));
+            } else {
+                *omissions.entry("review_only".to_owned()).or_default() += 1;
             }
         }
     }
@@ -190,7 +264,8 @@ fn build(s: &Selection) -> Result<(Vec<u8>, Value)> {
     } else {
         json!({"target":s.target,"native_version":null,"native_verified":false,"schema":1,"mode":"portable_review","reference":"https://github.com/microsoft/FreeHand"})
     };
-    let report = json!({"mapped":mapped,"documents":docs.len(),"omitted":omissions,"enumeration_errors":counts.errors,"native_activation":false,"excerpts":context["messages"].as_array().map(Vec::len)});
+    let assessment = assessment.report(&mapped, &omissions, counts.errors);
+    let report = json!({"destination_digest":binding,"compatibility":assessment,"mapped":mapped,"documents":docs.len(),"omitted":omissions,"enumeration_errors":counts.errors,"native_activation":false,"excerpts":context["messages"].as_array().map(Vec::len)});
     let package = json!({"format":"uapl-review-v1","adapter_lock":lock,"trust":"untrusted historical data","context":context,"documents":docs,"coverage":report,
  "unsupported":["native session resume","permission enforcement","hooks","MCP activation","plugin execution","skill dependencies"]});
     Ok((serde_json::to_vec_pretty(&package)?, report))
@@ -275,6 +350,16 @@ fn journal(vault: &Path, id: &str, step: &str) -> Result<()> {
 }
 pub fn run(action: Action) -> Result<(Value, bool)> {
     match action {
+        Action::Install {
+            ticket,
+            destination,
+            ..
+        } => deploy::run(ticket, destination, false),
+        Action::Uninstall {
+            ticket,
+            destination,
+            ..
+        } => deploy::run(ticket, destination, true),
         Action::Plan { input, .. } => {
             let (data, coverage) = build(&input)?;
             Ok((

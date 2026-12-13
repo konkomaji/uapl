@@ -97,7 +97,7 @@ $sample = & $exe import --source anthropic-export --account example --file fixtu
 
 ## Claude Code to Codex
 
-Start with an isolated project. Codex is the first target. No command in this preview writes to your active project, Codex home or Freehand home. Keep the vault outside the source project and out of shared or indexed folders. Use the vault from the earlier example. Run from the repository root.
+Start with an isolated project. Codex is the first target. Select a new, private destination. No command launches Codex or Freehand. Keep the vault outside the source project and out of shared or indexed folders. Use the vault from the earlier example. Run from the repository root.
 
 ```powershell
 $exe = ".\target\debug\uapl.exe"
@@ -123,14 +123,45 @@ Inspect every file before export. Historical messages are untrusted. Do not run 
 
 | Source | Isolated Codex output |
 |---|---|
-| Root CLAUDE.md | AGENTS.md up to 32 KiB. Imports with leading @ require manual review. |
+| Root and nested CLAUDE.md | AGENTS.md in the same relative folder, with a 32 KiB installation budget per instruction chain. Imports with leading @ require manual review. |
 | .claude/skills/name/SKILL.md | .agents/skills/name/SKILL.md for a matching lowercase name and simple name and description front matter. |
 | Selected conversation | review.json contains the last 20 indexed excerpts, kept separate from instructions. |
 | Settings, rules, scripts, hooks, plugins and MCP | No activation. Review the omissions and unsupported operations. |
 
 The [Codex instruction guide](https://developers.openai.com/codex/guides/agents-md/) and [skill guide](https://developers.openai.com/codex/skills/) describe the target layout. The package probe reads npm metadata without running Codex. It cannot establish runtime compatibility. Probe and plan return partial status (3). A changed plan blocks staging (4). Unexpected file edits stop export or rollback (6). Staged, exported and retained folders are checked against the supplied digest. The journal records transition intent and completion. Retry the same command after interruption. Manually review conflicting states and abandoned temporary files.
 
-The source selector requires an explicit account and source ID. Use entry 0 and conversation 0 for a standalone JSONL session. For a ZIP, use the entry and conversation numbers from a search hit. Mixed or ambiguous JSONL sessions cannot supply context. Ensure the selected project and conversation belong together. A project association is not inferred. Freehand supports review JSON only. Antigravity is pending.
+To include excerpts, select an explicit account and source ID. Use entry 0 and conversation 0 for a standalone JSONL session. For a ZIP, use the entry and conversation numbers from a search hit. Mixed or ambiguous JSONL sessions cannot supply context. Ensure the selected project and conversation belong together. A project association is not inferred. Freehand supports review JSON only. Antigravity is pending.
+
+## Install Codex instructions in a new folder
+
+Use the Windows x64 executable from a successful [Windows workflow](https://github.com/konkomaji/uapl/actions/workflows/windows.yml) or build from source. The example uses an existing private vault and synthetic source. The destination must be new and outside both the vault and the source. Use a trusted private parent directory on the vault drive.
+
+```powershell
+$exe = ".\target\debug\uapl.exe"
+$dest = "codex-sample"
+$selection = @("--project","fixtures\project","--vault","vault","--target","codex","--instructions-only","--destination",$dest)
+$plan = & $exe migrate plan @selection --dry-run --json | ConvertFrom-Json
+$plan.coverage.compatibility
+$hash = $plan.plan
+& $exe migrate stage @selection --plan $hash --allow-plaintext
+& $exe migrate validate --vault vault --plan $hash
+Get-Content "vault\staging\$hash\review.json"
+```
+
+Check every instruction and skill. Stop if the report lists installation blockers. The check detects selected project settings and hooks. It cannot verify user-wide policy, external dependencies or runtime behaviour. Inspect the omitted items. Avoid concurrent writers.
+
+```powershell
+& $exe migrate export --vault vault --plan $hash --approve
+& $exe migrate install --vault vault --plan $hash --destination $dest --approve
+```
+
+Only mapped instruction files, compatible skill descriptions and an ownership receipt enter the new folder. Keep the receipt. Application source, settings, transcripts and review JSON stay out. MCP inspection reports counts only. Hooks, unreadable settings, unmapped permissions, review-only documents and excess instruction bytes block installation. Scanning cannot guarantee detection of every secret or policy.
+
+To undo installation, run the following command before editing the new folder. Any added, missing or changed file stops the operation with exit 6. The command moves the unchanged tree to the vault under `backups/project-<plan>`. The separate rollback command moves the review package only.
+
+```powershell
+& $exe migrate uninstall --vault vault --plan $hash --destination $dest --approve
+```
 
 ## Next steps
 

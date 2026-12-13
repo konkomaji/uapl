@@ -11,6 +11,13 @@ jobs:
       - run: cargo build --locked
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked --workspace
+      - name: Build the Windows executable
+        run: cargo build --locked --release --bin uapl
+      - uses: actions/upload-artifact@v4
+        with:
+          name: uapl-windows-x64
+          path: target/release/uapl.exe
+          if-no-files-found: error
   audit:
     runs-on: ubuntu-latest
     steps:

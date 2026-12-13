@@ -78,6 +78,21 @@ fn skill(name: &str, text: &str) -> bool {
     }
     false
 }
+pub fn safe_component(part: &str) -> bool {
+    let stem = part.split('.').next().unwrap_or("").to_ascii_uppercase();
+    !part.is_empty()
+        && part.len() <= 96
+        && !part.starts_with('.')
+        && !part.ends_with([' ', '.'])
+        && part
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | ' ' | '.'))
+        && !matches!(stem.as_str(), "CON" | "NUL" | "PRN" | "AUX" | "COM" | "LPT")
+        && !["COM", "LPT"].iter().any(|p| {
+            stem.strip_prefix(p)
+                .is_some_and(|n| n.chars().count() == 1 && n.chars().all(char::is_numeric))
+        })
+}
 pub fn mapping(doc: &Value) -> Option<String> {
     let path = doc["relative"].as_str()?;
     let body = doc["body"].as_str()?;
@@ -91,7 +106,17 @@ pub fn mapping(doc: &Value) -> Option<String> {
         return Some("AGENTS.md".into());
     }
     let parts = path.split('/').collect::<Vec<_>>();
+    if let Some((name, dirs)) = parts.split_last()
+        && name.eq_ignore_ascii_case("CLAUDE.md")
+        && body.len() <= 32768
+        && !dirs.is_empty()
+        && dirs.len() <= 16
+        && dirs.iter().all(|part| safe_component(part))
+    {
+        return Some(format!("{}/AGENTS.md", dirs.join("/")));
+    }
     if let [".claude", "skills", name, "SKILL.md"] = parts.as_slice()
+        && safe_component(name)
         && skill(name, body)
     {
         return Some(format!(".agents/skills/{name}/SKILL.md"));
@@ -134,7 +159,16 @@ pub fn materialize(root: &Path, v: &Value) -> Result<()> {
     Ok(())
 }
 pub fn validate(root: &Path, v: &Value) -> Result<()> {
+    validate_tree(root, v, true)
+}
+pub fn validate_tree(root: &Path, v: &Value, review: bool) -> Result<()> {
+    checked_root(root)?;
     let mut expected = files(v)?;
+    let metadata_file = if review {
+        "review.json"
+    } else {
+        ".uapl-receipt"
+    };
     let mut dirs = vec![root.to_owned()];
     while let Some(dir) = dirs.pop() {
         for e in fs::read_dir(dir)? {
@@ -153,7 +187,7 @@ pub fn validate(root: &Path, v: &Value) -> Result<()> {
                     "unexpected directory"
                 );
                 dirs.push(path);
-            } else if rel != "review.json" {
+            } else if rel != metadata_file {
                 let text = expected
                     .remove(&rel)
                     .ok_or_else(|| anyhow::anyhow!("unexpected file"))?;
