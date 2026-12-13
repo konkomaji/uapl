@@ -1,0 +1,9 @@
+[package]
+name="uapl-ir"
+version.workspace=true
+edition.workspace=true
+publish=false
+
+[dependencies]
+regex="1"
+anyhow.workspace=true

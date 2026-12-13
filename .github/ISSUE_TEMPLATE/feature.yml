@@ -1,0 +1,22 @@
+name: Feature request
+description: Propose a migration or recovery capability
+title: "[Feature] "
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: What task is blocked?
+      description: Include the source and target. Use fictional examples.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What should a successful result look like?
+      description: Specify what should transfer and what should stay private.
+    validations:
+      required: true
+  - type: textarea
+    id: tests
+    attributes:
+      label: How can we verify the result and undo it?

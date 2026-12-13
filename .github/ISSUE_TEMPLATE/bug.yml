@@ -1,0 +1,40 @@
+name: Bug report
+description: Report a reproducible problem using synthetic data
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: "Use SECURITY.md for vulnerabilities. Never attach transcripts, credentials, account IDs, vaults or private paths."
+  - type: input
+    id: version
+    attributes:
+      label: Commit or workflow run and Windows version
+    validations:
+      required: true
+  - type: dropdown
+    id: phase
+    attributes:
+      label: Affected operation
+      options:
+        - Discovery or capture
+        - Search or branch selection
+        - Codex migration
+        - Antigravity migration
+        - Freehand review
+        - Verification or recovery
+        - Build or documentation
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps with invented input
+      description: Include the command and exit code. Replace personal paths with placeholders.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Expected and observed results
+    validations:
+      required: true

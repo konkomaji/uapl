@@ -1,0 +1,21 @@
+[package]
+name="uapl-storage"
+version.workspace=true
+edition.workspace=true
+publish=false
+
+[dependencies]
+rusqlite={version="0.41.1",default-features=false, features=["bundled","fallible_uint"]}
+blake3.workspace=true
+tempfile.workspace=true
+anyhow.workspace=true
+chacha20poly1305="0.10"
+rand="0.8"
+
+zeroize="1"
+serde_json.workspace=true
+
+windows-sys={version="0.61",features=["Win32_Security_Cryptography"]}
+sha2="0.10"
+
+uapl-ir={path="../uapl-ir"}
