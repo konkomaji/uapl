@@ -52,7 +52,7 @@ The Windows user key is protected by DPAPI. Schema scripts [v1](../crates/uapl-s
 
 The graph keys native IDs by session. Duplicate IDs make references ambiguous. Parent fields take precedence over position. File order is used only in a known session or export conversation without declared parent fields. Unidentified standalone messages remain separate. Iterative traversal detects cycles and propagates failures to descendants. Parent links can point forward in file order.
 
-The list reports at most 100 endpoints. An explicit visible sequence can also stop at an intermediate message. Ambiguous implicit selection fails. Traversal starts at the chosen message, follows its ancestors and reverses the collected results. It never takes a neighbouring branch to fill a gap.
+Each page reports up to 100 endpoints. Pass the returned `next_offset` as `--offset` to inspect later endpoints. Offsets count endpoints, while tips identify source positions. An explicit visible sequence can also stop at an intermediate message. Ambiguous implicit selection fails. Traversal starts at the chosen message, follows its ancestors and reverses the collected results. It never takes a neighbouring branch to fill a gap.
 
 | Limit | Behaviour at the boundary |
 |---|---|

@@ -299,7 +299,7 @@ fn build(s: &Selection) -> Result<(Vec<u8>, Value)> {
         mapped.push(json!({"target":"UAPL_CONTEXT.json","sha256":digest(text.as_bytes()),"bytes":text.len(),"status":"untrusted_history"}));
     }
     let assessment = assessment.report(&mapped, &omissions, counts.errors);
-    let report = json!({"include_mcp":s.include_mcp,"include_handoff":s.include_handoff,"selected_tip":context["tip"],"earlier_messages":context["earlier_indexed_messages"],"omitted_ancestors":context["omitted_ancestors"],"parser_omissions":context["parser_omissions"],"destination_digest":binding,"compatibility":assessment,"mapped":mapped,"documents":docs.len(),"omitted":omissions,"enumeration_errors":counts.errors,"native_activation":false,"excerpts":context["messages"].as_array().map(Vec::len)});
+    let report = json!({"include_mcp":s.include_mcp,"include_handoff":s.include_handoff,"selected_tip":context["tip"],"earlier_messages":context["earlier_indexed_messages"],"omitted_ancestors":context["omitted_ancestors"],"parser_omissions":context["parser_omissions"],"selection_counts":context["selection_counts"],"destination_digest":binding,"compatibility":assessment,"mapped":mapped,"documents":docs.len(),"omitted":omissions,"enumeration_errors":counts.errors,"native_activation":false,"excerpts":context["messages"].as_array().map(Vec::len)});
     let package = json!({"format":"uapl-review-v1","disabled_mcp_config":config,"adapter_lock":lock,"trust":"untrusted historical data","context":context,"documents":docs,"coverage":report,
  "unsupported":["native session resume","permission enforcement","hooks","MCP activation","plugin execution","skill dependencies"]});
     Ok((serde_json::to_vec_pretty(&package)?, report))

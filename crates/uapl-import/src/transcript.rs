@@ -40,12 +40,6 @@ impl Parser<'_, '_> {
         conversation: usize,
         sequence: usize,
     ) -> Result<()> {
-        if let Some(h) = &mut self.history {
-            if h.entry != entry || h.conversation != conversation {
-                return Ok(());
-            }
-            h.record(v, session, sequence)?;
-        }
         let local = conversation == 0;
         let inner = if local { &v["message"] } else { v };
         let role = if local {
@@ -53,6 +47,13 @@ impl Parser<'_, '_> {
         } else {
             v["sender"].as_str().or(v["role"].as_str())
         };
+        if let Some(h) = &mut self.history {
+            if h.entry != entry || h.conversation != conversation {
+                return Ok(());
+            }
+            let turn = matches!(role, Some("human" | "user" | "assistant"));
+            h.record(v, session, sequence, turn)?;
+        }
         let role = match role {
             Some("human" | "user") => "user",
             Some("assistant") => "assistant",
@@ -134,6 +135,13 @@ impl Parser<'_, '_> {
             std::slice::from_ref(&v)
         };
         for (i, c) in conversations.iter().enumerate() {
+            if self
+                .history
+                .as_ref()
+                .is_some_and(|h| h.conversation != i + 1)
+            {
+                continue;
+            }
             let Some(rows) = c["chat_messages"]
                 .as_array()
                 .or_else(|| c["messages"].as_array())
@@ -166,6 +174,10 @@ fn parse_inner(
         "jsonl" => p.lines(0, raw)?,
         "zip" => {
             crate::zip::visit(raw, |entry, name, data| {
+                // The archive reader still checks the structure and CRC of every entry.
+                if p.history.as_ref().is_some_and(|h| h.entry != entry) {
+                    return Ok(());
+                }
                 let base = name.rsplit('/').next().unwrap_or("");
                 if base.ends_with(".jsonl") {
                     p.lines(entry, data)?

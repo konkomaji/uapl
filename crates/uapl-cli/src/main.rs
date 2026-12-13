@@ -40,6 +40,9 @@ enum Command {
         entry: usize,
         #[arg(long, default_value_t = 0)]
         conversation: usize,
+        /// Number of endpoints to skip, using next_offset from the previous page
+        #[arg(long, default_value_t = 0)]
+        offset: usize,
     },
     /// Report raw and derived coverage for one alias
     Audit {
@@ -222,10 +225,11 @@ fn run(command: Command) -> Result<(serde_json::Value, bool)> {
             source_id,
             entry,
             conversation,
+            offset,
         } => open_vault(vault)?.with_indexed_capture(&account, source_id, |kind, raw, digest| {
             Ok(
                 uapl_import::transcript::History::read(kind, raw, digest, entry, conversation)?
-                    .branches(),
+                    .page(offset),
             )
         }),
         Command::Audit { vault, account } => open_vault(vault)?.audit(&account),

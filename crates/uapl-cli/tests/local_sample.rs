@@ -8,6 +8,7 @@ fn local_branch_in_memory() {
     let raw = snapshot(&path, "jsonl").expect("cannot read selected file");
     let history = History::read("jsonl", &raw, "local-test", 0, 0).expect("no eligible history");
     let (list, partial) = history.branches();
+    println!("counts={}", list["selection_counts"]);
     let tip = list["items"]
         .as_array()
         .unwrap()

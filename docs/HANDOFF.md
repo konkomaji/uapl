@@ -32,6 +32,25 @@ $id = $source.capture.source_id
 
 The example has a single message at tip 1. For your own data, review the omissions and select a visible sequence. Keep the account, source, entry, conversation and tip together. A line number is only meaningful in its original capture. Use `search` for ZIP coordinates. Never assume a transcript belongs to a project because the names look similar.
 
+### Understand partial coverage
+
+The branch list and plan coverage include `selection_counts` for the chosen entry and conversation. These counts include sibling branches. The number of messages in a handoff can be smaller.
+
+| Field | Meaning |
+|---|---|
+| `records` | Parsed records considered for the selection |
+| `conversation_turns` | Records with a user or assistant role |
+| `other_records` | Remaining records, including metadata and tool events |
+| `eligible` | Turns that passed text and privacy checks |
+| `withheld` | Complete turns excluded by privacy checks |
+| `unsupported_turns` | Turns without supported nonempty text, including mixed content |
+| `invalid` | Input that failed parsing, such as malformed JSONL lines |
+| `deferred` | Oversized records or messages skipped by the parser |
+
+Invalid lines and oversized raw lines do not enter the graph. A deferred body can still supply a parent link. Do not add all counters together. If every turn is filtered, the list can show zero endpoints. UAPL refuses to export history for that selection.
+
+For more than 100 endpoints, repeat the branches command with `--offset` set to `next_offset`. Stop when it is null. The page position does not change the source tip. Exit 3 can indicate an offset page or omissions. Check the returned fields before proceeding.
+
 ## 3. Review the exact output
 
 ```powershell

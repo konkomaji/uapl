@@ -54,6 +54,10 @@ fn roundtrip(target: &str, program: &str) {
     cli(r, &["branches", "--account", "b", "--source-id", &id], 5);
     let list = cli(r, &["branches", "--account", "a", "--source-id", &id], 3);
     assert_eq!(list["endpoints"], 3);
+    assert_eq!(list["selection_counts"]["conversation_turns"], 5);
+    assert_eq!(list["selection_counts"]["other_records"], 1);
+    assert_eq!(list["selection_counts"]["withheld"], 1);
+    assert_eq!(list["selection_counts"]["eligible"], 4);
     assert_eq!(list["items"][1]["tip"], 5);
     assert!(!list.to_string().contains("Sibling"));
     let flags = &[
@@ -78,6 +82,10 @@ fn roundtrip(target: &str, program: &str) {
     let extra = &["--tip", "5", "--include-handoff"][..];
     let report = cli(r, &[plan, flags, extra].concat(), 3);
     assert!(!report.to_string().contains("Chosen"));
+    assert_eq!(
+        report["coverage"]["selection_counts"],
+        list["selection_counts"]
+    );
     assert_eq!(report["coverage"]["omitted_ancestors"], 2);
     let h = report["plan"].as_str().unwrap();
     cli(
@@ -160,4 +168,56 @@ fn roundtrip(target: &str, program: &str) {
         6,
     );
     assert_eq!(fs::read_to_string(path).unwrap(), "edited");
+}
+
+#[test]
+fn every_endpoint_can_be_listed_without_printing_text() {
+    let tmp = tempfile::tempdir().unwrap();
+    let r = tmp.path();
+    cli(r, &["init"], 0);
+    let rows=(1..=101).map(|i|serde_json::json!({"type":"user","sessionId":"s","uuid":i.to_string(),"parentUuid":null,"message":{"content":"Not displayed"}}).to_string()).collect::<Vec<_>>();
+    fs::write(r.join("a.jsonl"), rows.join("\n")).unwrap();
+    let id = cli(
+        r,
+        &[
+            "import",
+            "--account",
+            "demo",
+            "--source",
+            "claude-code",
+            "--file",
+            "a.jsonl",
+            "--allow-raw",
+        ],
+        0,
+    )["capture"]["source_id"]
+        .to_string();
+    cli(r, &["index", "--account", "demo", "--source-id", &id], 0);
+    let page = |offset: &str| {
+        cli(
+            r,
+            &[
+                "branches",
+                "--account",
+                "demo",
+                "--source-id",
+                &id,
+                "--offset",
+                offset,
+            ],
+            3,
+        )
+    };
+    let first = page("0");
+    assert_eq!(first["items"].as_array().unwrap().len(), 100);
+    assert_eq!(first["next_offset"], 100);
+    let last = page("100");
+    assert_eq!(last["items"][0]["tip"], 101);
+    assert!(last["next_offset"].is_null());
+    assert_eq!(last["truncated"], false);
+    assert!(!last.to_string().contains("Not displayed"));
+    assert_eq!(
+        page(&usize::MAX.to_string())["items"],
+        serde_json::json!([])
+    );
 }

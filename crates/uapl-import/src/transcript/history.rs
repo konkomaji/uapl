@@ -26,6 +26,8 @@ pub struct History {
     nodes: Vec<Node>,
     tips: Vec<usize>,
     gaps: bool,
+    turns: usize,
+    counts: Value,
 }
 
 impl History {
@@ -43,19 +45,39 @@ impl History {
             nodes: vec![],
             tips: vec![],
             gaps: false,
+            turns: 0,
+            counts: Value::Null,
         };
         let c = parse_inner(kind, raw, &mut |_| Ok(()), Some(&mut h))?;
-        ensure!(c.indexed > 0, "no eligible messages for this selection");
+        ensure!(!h.nodes.is_empty(), "no records for this selection");
+        let other = h.nodes.len() - h.turns;
+        h.counts = json!({
+            "records":h.nodes.len(),
+            "conversation_turns":h.turns,
+            "other_records":other,
+            "eligible":c.indexed,
+            "withheld":c.withheld,
+            "unsupported_turns":c.unsupported.saturating_sub(other as u64),
+            "invalid":c.invalid,
+            "deferred":c.deferred,
+        });
         h.gaps = c.invalid + c.deferred + c.withheld + c.unsupported + c.opaque_files > 0;
         h.link();
         Ok(h)
     }
 
-    pub(super) fn record(&mut self, v: &Value, session: Option<&str>, seq: usize) -> Result<()> {
+    pub(super) fn record(
+        &mut self,
+        v: &Value,
+        session: Option<&str>,
+        seq: usize,
+        turn: bool,
+    ) -> Result<()> {
         ensure!(
             self.nodes.len() < MAX_RECORDS,
             "conversation exceeds the record budget"
         );
+        self.turns += usize::from(turn);
         let native = id(v, &["uuid", "id"]);
         let parent = id(v, &PARENTS);
         let declared = PARENTS.iter().any(|k| v.get(k).is_some());
@@ -198,7 +220,11 @@ impl History {
     }
 
     pub fn branches(&self) -> (Value, bool) {
-        let items=self.tips.iter().take(100).map(|&i|{
+        self.page(0)
+    }
+
+    pub fn page(&self, offset: usize) -> (Value, bool) {
+        let items=self.tips.iter().skip(offset).take(100).map(|&i|{
         let n=&self.nodes[i];
         json!({"tip":n.seq,"role":n.visible.as_ref().unwrap().0,"issue":n.issue,"selectable":n.issue.is_none()})
     }).collect::<Vec<_>>();
@@ -207,16 +233,24 @@ impl History {
             .iter()
             .filter(|&&i| self.nodes[i].issue.is_some())
             .count();
-        let partial = self.gaps || broken > 0 || self.tips.len() > 100;
+        let end = offset.saturating_add(items.len());
+        let next = (end < self.tips.len()).then_some(end);
+        let partial =
+            self.gaps || broken > 0 || next.is_some() || offset > 0 || self.tips.is_empty();
         (
             json!({"phase":"branches","entry":self.entry,"conversation":self.conversation,
-       "endpoints":self.tips.len(),"blocked":broken,"items":items,"truncated":self.tips.len()>100,
+       "endpoints":self.tips.len(),"blocked":broken,"items":items,"truncated":next.is_some(),
+       "offset":offset,"next_offset":next,"selection_counts":self.counts,
        "parser_omissions":self.gaps}),
             partial,
         )
     }
 
     pub fn context(&self, tip: Option<usize>, handoff: bool) -> Result<Value> {
+        ensure!(
+            !self.tips.is_empty(),
+            "no eligible messages. Check branches for omission counts"
+        );
         let index = if let Some(seq) = tip {
             self.nodes
                 .binary_search_by_key(&seq, |n| n.seq)
@@ -269,7 +303,7 @@ impl History {
             json!({"format":"uapl-context-v1","trust":"untrusted history","source_sha256":self.digest,
       "entry":self.entry,"conversation":self.conversation,"tip":self.nodes[index].seq,
       "excerpts_only":!handoff,"earlier_indexed_messages":earlier,"omitted_ancestors":omitted,
-      "parser_omissions":self.gaps,"messages":messages}),
+      "parser_omissions":self.gaps,"selection_counts":self.counts,"messages":messages}),
         )
     }
 }
@@ -326,5 +360,38 @@ mod tests {
             .unwrap();
         assert_eq!(v["messages"].as_array().unwrap().len(), 1);
         assert_eq!(v["earlier_indexed_messages"], true);
+    }
+
+    #[test]
+    fn explanations_survive_a_fully_filtered_selection() {
+        let h = history(vec![
+            json!({"type":"progress","data":"internal marker"}),
+            json!({"type":"user","message":{"content":"password hidden"}}),
+            json!({"type":"assistant","message":{"content":[{"type":"tool_use","text":"private command"}]}}),
+            json!({"type":"assistant","message":{"content":"x".repeat(65537)}}),
+        ]);
+        let (page, partial) = h.branches();
+        assert!(partial);
+        assert_eq!(page["items"], json!([]));
+        assert_eq!(
+            page["selection_counts"],
+            json!({"records":4,"conversation_turns":3,"other_records":1,"eligible":0,"withheld":1,"unsupported_turns":1,"invalid":0,"deferred":1})
+        );
+        for word in ["password", "private command", "internal marker"] {
+            assert!(!page.to_string().contains(word));
+        }
+        assert!(h.context(None, false).is_err());
+        assert!(h.context(Some(2), true).is_err());
+    }
+
+    #[test]
+    fn count_bad_lines_without_moving_the_visible_tip() {
+        let raw = b"broken\n{\"type\":\"user\",\"message\":{\"content\":\"visible\"}}";
+        let h = History::read("jsonl", raw, "test", 0, 0).unwrap();
+        let page = h.branches().0;
+        assert_eq!(page["selection_counts"]["invalid"], 1);
+        assert_eq!(page["selection_counts"]["records"], 1);
+        assert_eq!(page["items"][0]["tip"], 2);
+        assert!(History::read("jsonl", raw, "test", 0, 1).is_err());
     }
 }

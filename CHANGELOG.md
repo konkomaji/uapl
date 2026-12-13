@@ -4,6 +4,7 @@
 
 ### Added
 
+- Paginated branch lists and selection counts for withheld, unsupported, invalid and deferred input.
 - Antigravity workspace generation, target probe, installation checks and undo.
 - Target-specific interactive launch suggestions for a verified handoff. UAPL does not execute the suggestion.
 - Two synthetic PowerShell demo paths and an optional local transcript parser test.
