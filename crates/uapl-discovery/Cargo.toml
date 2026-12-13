@@ -1,0 +1,15 @@
+[package]
+name="uapl-discovery"
+version.workspace=true
+edition.workspace=true
+publish=false
+
+[dependencies]
+serde.workspace=true
+serde_json.workspace=true
+
+windows-sys = {version="0.61", features=["Win32_Storage_FileSystem"]}
+
+[dev-dependencies]
+tempfile.workspace=true
+

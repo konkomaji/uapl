@@ -1,0 +1,22 @@
+[package]
+name="uapl-cli"
+version.workspace=true
+edition.workspace=true
+publish=false
+
+[[bin]]
+name="uapl"
+path="src/main.rs"
+
+[dependencies]
+uapl-discovery = { path="../uapl-discovery" }
+uapl-storage = { path="../uapl-storage" }
+clap = {version="4", features=["derive"]}
+serde_json.workspace=true
+anyhow.workspace=true
+rand="0.8"
+
+
+tempfile.workspace=true
+
+uapl-import={path="../uapl-import"}
