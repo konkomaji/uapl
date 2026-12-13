@@ -20,3 +20,5 @@ rand="0.8"
 tempfile.workspace=true
 
 uapl-import={path="../uapl-import"}
+uapl-ir={path="../uapl-ir"}
+sha2="0.10"

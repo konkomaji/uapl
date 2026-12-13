@@ -16,3 +16,6 @@
 !/fixtures/synthetic.zip
 !/fixtures/project/.claude/projects/demo/session.jsonl
 !/fixtures/conversations.zip
+**/exports/
+**/journal/
+**/review.json

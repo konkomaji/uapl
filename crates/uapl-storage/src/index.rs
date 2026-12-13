@@ -1,4 +1,5 @@
 use super::*;
+use rusqlite::OptionalExtension;
 use serde_json::{Value, json};
 use uapl_ir::{Coverage, Message, Sink, VERSION, words};
 
@@ -114,18 +115,7 @@ impl Vault {
             let mut hit = json!({"source_id":source,"entry":entry,"conversation":conversation,"sequence":seq,"role":row.get::<_,String>(4)?});
             if show {
                 let b: Vec<u8> = row.get(5)?;
-                ensure!((40..=1000).contains(&b.len()), "invalid preview");
-                let data = self
-                    .cipher
-                    .decrypt(
-                        b[..24].into(),
-                        Payload {
-                            msg: &b[24..],
-                            aad: aad(source, entry, conversation, seq).as_bytes(),
-                        },
-                    )
-                    .map_err(|_| anyhow!("preview authentication failed"))?;
-                hit["preview"] = json!(String::from_utf8(data)?);
+                hit["preview"] = json!(self.preview(&b, source, entry, conversation, seq)?);
             }
             hits.push(hit);
         }
@@ -168,5 +158,99 @@ impl Vault {
             json!({"phase":"reconcile","coverage":coverage,"conflict_groups":conflicts,"matching_groups":repeated,"missing_identity":missing,"sample":sample,"merged":0}),
             partial || conflicts > 0 || missing > 0,
         ))
+    }
+}
+impl Vault {
+    pub fn audit(&self, account: &str) -> Result<(Value, bool)> {
+        let (coverage, mut partial) = self.coverage(account)?;
+        let mut captures = self.inventory(account)?;
+        for item in &mut captures {
+            let source = item["source_id"]
+                .as_i64()
+                .ok_or_else(|| anyhow!("invalid source"))?;
+            let ok = self.replay(source, &mut std::io::sink()).is_ok();
+            item["integrity"] = json!(if ok { "verified" } else { "failed" });
+            partial |= !ok;
+            let report: Option<String> = self
+                .db
+                .query_row(
+                    "SELECT report FROM transcript_index WHERE source=?1",
+                    [source],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            item["index"] = match report {
+                Some(s) => serde_json::from_str(&s)?,
+                None => Value::Null,
+            };
+        }
+        Ok((
+            json!({"phase":"audit","coverage":coverage,"sources":captures}),
+            partial,
+        ))
+    }
+
+    /// Return a bounded selection from one conversation, never an account-wide transcript.
+    pub fn context(
+        &self,
+        account: &str,
+        source: i64,
+        entry: usize,
+        conversation: usize,
+    ) -> Result<Value> {
+        let digest:String=self.db.query_row("SELECT digest FROM captures JOIN source_instances ON source=id JOIN transcript_index USING(source) WHERE account=?1 AND source=?2",params![account,source],|r|r.get(0))?;
+        self.replay(source, &mut std::io::sink())?;
+        if conversation == 0 {
+            let (sessions,unidentified,count):(usize,usize,usize)=self.db.query_row(
+              "SELECT count(DISTINCT session),count(*)-count(session),count(*) FROM messages WHERE source=?1 AND entry=?2 AND conversation=0",
+              params![source,entry],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
+            ensure!(
+                sessions <= 1 && (unidentified == 0 || count == 1),
+                "mixed or ambiguous sessions require a narrower selection"
+            );
+        }
+        let mut q=self.db.prepare("SELECT seq,role,preview FROM messages WHERE source=?1 AND entry=?2 AND conversation=?3 ORDER BY seq DESC LIMIT 21")?;
+        let mut rows = q.query(params![source, entry, conversation])?;
+        let mut selected = vec![];
+        let mut earlier = false;
+        while let Some(row) = rows.next()? {
+            if selected.len() == 20 {
+                earlier = true;
+                break;
+            }
+            let seq: usize = row.get(0)?;
+            let blob: Vec<u8> = row.get(2)?;
+            let body = self.preview(&blob, source, entry, conversation, seq)?;
+            selected.push(json!({"sequence":seq,"role":row.get::<_,String>(1)?,"excerpt":body}));
+        }
+        ensure!(
+            !selected.is_empty(),
+            "no indexed messages for this selection"
+        );
+        selected.reverse();
+        Ok(
+            json!({"source_sha256":digest,"entry":entry,"conversation":conversation,"earlier_indexed_messages":earlier,"excerpts_only":true,"messages":selected}),
+        )
+    }
+    fn preview(
+        &self,
+        b: &[u8],
+        source: i64,
+        entry: usize,
+        conversation: usize,
+        seq: usize,
+    ) -> Result<String> {
+        ensure!((40..=1000).contains(&b.len()), "invalid preview");
+        let data = self
+            .cipher
+            .decrypt(
+                b[..24].into(),
+                Payload {
+                    msg: &b[24..],
+                    aad: aad(source, entry, conversation, seq).as_bytes(),
+                },
+            )
+            .map_err(|_| anyhow!("preview authentication failed"))?;
+        Ok(String::from_utf8(data)?)
     }
 }

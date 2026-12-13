@@ -1,4 +1,6 @@
 #![forbid(unsafe_code)]
+mod codex;
+mod migration;
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 use serde_json::json;
@@ -16,6 +18,23 @@ struct Cli {
 }
 #[derive(Subcommand)]
 enum Command {
+    /// Describe target support without launching an installed harness
+    Probe {
+        #[arg(long,value_parser=["codex","freehand"])]
+        target: String,
+    },
+    /// Prepare and verify a portable review package
+    Migrate {
+        #[command(subcommand)]
+        action: migration::Action,
+    },
+    /// Report raw and derived coverage for one alias
+    Audit {
+        #[arg(long)]
+        vault: PathBuf,
+        #[arg(long)]
+        account: String,
+    },
     /// Build a filtered local text index from one verified capture
     Index {
         #[arg(long)]
@@ -173,6 +192,16 @@ fn open_vault(path: PathBuf) -> Result<Vault> {
 }
 fn run(command: Command) -> Result<(serde_json::Value, bool)> {
     match command {
+        Command::Probe { target } => Ok((
+            if target == "codex" {
+                codex::probe()
+            } else {
+                migration::probe()
+            },
+            true,
+        )),
+        Command::Migrate { action } => migration::run(action),
+        Command::Audit { vault, account } => open_vault(vault)?.audit(&account),
         Command::Index {
             vault,
             account,
@@ -376,6 +405,9 @@ fn main() -> ExitCode {
     let (mut report, status, code) = match run(args.command) {
         Ok((report, true)) => (report, "partial", 3),
         Ok((report, false)) => (report, "finished", 0),
+        Err(e) if e.is::<migration::Conflict>() => {
+            (json!({"error":e.to_string()}), "manual_reconciliation", 6)
+        }
         Err(e) if e.is::<Blocked>() => (json!({"error":e.to_string()}), "blocked", 4),
         Err(e) => (json!({"error":e.to_string()}), "failed", 5),
     };

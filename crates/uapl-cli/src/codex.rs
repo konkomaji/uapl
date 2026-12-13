@@ -1,0 +1,169 @@
+//! Conservative Codex project mapping. Never activate a profile or run source scripts.
+use anyhow::{Result, ensure};
+use serde_json::{Value, json};
+use std::{collections::BTreeMap, fs, path::Path};
+use uapl_discovery::checked_root;
+use uapl_import::snapshot;
+pub fn probe() -> Value {
+    let dirs = std::env::var_os("PATH")
+        .map(|p| std::env::split_paths(&p).collect::<Vec<_>>())
+        .unwrap_or_default();
+    let mut version = None;
+    for dir in dirs {
+        if !dir.is_absolute() || checked_root(&dir).is_err() {
+            continue;
+        }
+        let path = dir.join("node_modules/@openai/codex/package.json");
+        if !fs::symlink_metadata(&path).is_ok_and(|m| m.len() < 65536 && m.is_file()) {
+            continue;
+        }
+        let Ok(bytes) = snapshot(&path, "json") else {
+            continue;
+        };
+        let Ok(v) = serde_json::from_slice::<Value>(&bytes) else {
+            continue;
+        };
+        if v["name"] == "@openai/codex"
+            && let Some(s) = v["version"].as_str()
+            && s.len() < 40
+            && s.split('.').count() == 3
+            && s.split('.').all(|n| n.parse::<u32>().is_ok())
+        {
+            version = Some(s.to_owned());
+            break;
+        }
+    }
+    json!({"phase":"probe","target":"codex","package_version":version,"native_verified":false,"executed":false,
+ "instructions":"AGENTS.md","skills":".agents/skills/<name>/SKILL.md","mode":"isolated_project"})
+}
+fn skill(name: &str, text: &str) -> bool {
+    if name.is_empty()
+        || name.len() > 64
+        || name.starts_with('-')
+        || name.ends_with('-')
+        || name.contains("--")
+        || !name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    {
+        return false;
+    }
+    let mut lines = text.lines();
+    if lines.next() != Some("---") {
+        return false;
+    }
+    let (mut named, mut described) = (false, false);
+    for line in lines.by_ref() {
+        if line == "---" {
+            return named && described && lines.any(|l| !l.trim().is_empty());
+        }
+        if let Some(v) = line.strip_prefix("name: ") {
+            if named || v != name {
+                return false;
+            }
+            named = true
+        } else if let Some(v) = line.strip_prefix("description: ") {
+            if described
+                || v.trim().is_empty()
+                || v.len() > 1024
+                || !v.chars().next().is_some_and(char::is_alphanumeric)
+                || v.contains(['#', ':', '\t'])
+            {
+                return false;
+            }
+            described = true
+        } else {
+            return false;
+        }
+    }
+    false
+}
+pub fn mapping(doc: &Value) -> Option<String> {
+    let path = doc["relative"].as_str()?;
+    let body = doc["body"].as_str()?;
+    if body.trim().is_empty()
+        || body.contains('\0')
+        || body.lines().any(|s| s.trim_start().starts_with('@'))
+    {
+        return None;
+    }
+    if path.eq_ignore_ascii_case("CLAUDE.md") && body.len() <= 32768 {
+        return Some("AGENTS.md".into());
+    }
+    let parts = path.split('/').collect::<Vec<_>>();
+    if let [".claude", "skills", name, "SKILL.md"] = parts.as_slice()
+        && skill(name, body)
+    {
+        return Some(format!(".agents/skills/{name}/SKILL.md"));
+    }
+    None
+}
+pub fn files(v: &Value) -> Result<BTreeMap<String, String>> {
+    let mut out = BTreeMap::new();
+    if v["adapter_lock"]["target"] != "codex" {
+        return Ok(out);
+    }
+    for doc in v["documents"]
+        .as_array()
+        .ok_or_else(|| anyhow::anyhow!("invalid documents"))?
+    {
+        if let Some(rel) = mapping(doc) {
+            ensure!(doc["target"] == rel, "target mapping mismatch");
+            let text = doc["body"].as_str().unwrap();
+            ensure!(
+                out.insert(rel, text.to_owned()).is_none(),
+                "conflicting paths"
+            );
+        }
+    }
+    Ok(out)
+}
+pub fn materialize(root: &Path, v: &Value) -> Result<()> {
+    for (path, text) in files(v)? {
+        let file = root.join(path);
+        let parent = file.parent().unwrap();
+        fs::create_dir_all(parent)?;
+        checked_root(parent)?;
+        let mut w = fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(file)?;
+        std::io::Write::write_all(&mut w, text.as_bytes())?;
+        w.sync_all()?;
+    }
+    Ok(())
+}
+pub fn validate(root: &Path, v: &Value) -> Result<()> {
+    let mut expected = files(v)?;
+    let mut dirs = vec![root.to_owned()];
+    while let Some(dir) = dirs.pop() {
+        for e in fs::read_dir(dir)? {
+            let e = e?;
+            let path = e.path();
+            let rel = path
+                .strip_prefix(root)?
+                .to_str()
+                .ok_or_else(|| anyhow::anyhow!("invalid path"))?
+                .replace('\\', "/");
+            let m = e.metadata()?;
+            ensure!(!uapl_discovery::blocked(&m), "unsafe file");
+            if m.is_dir() {
+                ensure!(
+                    expected.keys().any(|k| k.starts_with(&format!("{rel}/"))),
+                    "unexpected directory"
+                );
+                dirs.push(path);
+            } else if rel != "review.json" {
+                let text = expected
+                    .remove(&rel)
+                    .ok_or_else(|| anyhow::anyhow!("unexpected file"))?;
+                ensure!(
+                    m.len() == text.len() as u64 && *snapshot(&path, "md")? == text.as_bytes(),
+                    "staged document changed"
+                );
+            }
+        }
+    }
+    ensure!(expected.is_empty(), "missing file");
+    Ok(())
+}

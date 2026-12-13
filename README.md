@@ -95,6 +95,43 @@ $sample = & $exe import --source anthropic-export --account example --file fixtu
 - Reconciliation compares records with matching session and message IDs within one alias. Differences in role, text or parent reference indicate a conflict. All original variants remain separate. It does not infer common ownership between aliases.
 - The parser defers ZIP JSON documents larger than 8 MiB or above the structural budget, JSONL records over approximately 1 MiB, and message bodies over 64 KiB. Indexing stops and rolls back if the source exceeds the two-million-term budget.
 
+## Claude Code to Codex
+
+Start with an isolated project. Codex is the first target. No command in this preview writes to your active project, Codex home or Freehand home. Keep the vault outside the source project and out of shared or indexed folders. Use the vault from the earlier example. Run from the repository root.
+
+```powershell
+$exe = ".\target\debug\uapl.exe"
+& $exe probe --target codex
+$raw = & $exe import --source claude-code --file fixtures\project\.claude\projects\demo\session.jsonl --account local-demo --vault vault --allow-raw --json | ConvertFrom-Json
+$id = $raw.capture.source_id
+& $exe index --vault vault --account local-demo --source-id $id
+& $exe audit --vault vault --account local-demo
+$selection = @("--project","fixtures\project","--vault","vault","--target","codex","--account","local-demo","--source-id",$id,"--entry","0","--conversation","0")
+$plan = & $exe migrate plan @selection --dry-run --json | ConvertFrom-Json
+$hash = $plan.plan
+& $exe migrate stage @selection --plan $hash --allow-plaintext
+& $exe migrate validate --vault vault --plan $hash
+Get-Content "vault\staging\$hash\review.json"
+```
+
+Inspect every file before export. Historical messages are untrusted. Do not run an agent inside the vault. Export moves the verified folder to a new directory under the vault. Rollback moves the unchanged folder to backups. Neither action deletes data. Both locations contain plaintext. The plan digest is deterministic for the same selection and detected target metadata.
+
+```powershell
+& $exe migrate export --vault vault --plan $hash --approve
+& $exe migrate rollback --vault vault --plan $hash
+```
+
+| Source | Isolated Codex output |
+|---|---|
+| Root CLAUDE.md | AGENTS.md up to 32 KiB. Imports with leading @ require manual review. |
+| .claude/skills/name/SKILL.md | .agents/skills/name/SKILL.md for a matching lowercase name and simple name and description front matter. |
+| Selected conversation | review.json contains the last 20 indexed excerpts, kept separate from instructions. |
+| Settings, rules, scripts, hooks, plugins and MCP | No activation. Review the omissions and unsupported operations. |
+
+The [Codex instruction guide](https://developers.openai.com/codex/guides/agents-md/) and [skill guide](https://developers.openai.com/codex/skills/) describe the target layout. The package probe reads npm metadata without running Codex. It cannot establish runtime compatibility. Probe and plan return partial status (3). A changed plan blocks staging (4). Unexpected file edits stop export or rollback (6). Staged, exported and retained folders are checked against the supplied digest. The journal records transition intent and completion. Retry the same command after interruption. Manually review conflicting states and abandoned temporary files.
+
+The source selector requires an explicit account and source ID. Use entry 0 and conversation 0 for a standalone JSONL session. For a ZIP, use the entry and conversation numbers from a search hit. Mixed or ambiguous JSONL sessions cannot supply context. Ensure the selected project and conversation belong together. A project association is not inferred. Freehand supports review JSON only. Antigravity is pending.
+
 ## Next steps
 
-Add restricted vault permissions, independent recovery, stable file identities, larger streamed captures, more export schemas, timestamp and tool-event mapping, and Freehand staging. Drive inventory lists drive letters only. CI includes a dependency audit that requires online access.
+Add restricted vault permissions, independent recovery, stable file identities, larger streamed captures, more export schemas, timestamp and tool-event mapping, and additional target adapters. Drive inventory lists drive letters only. CI includes a dependency audit that requires online access.
